@@ -924,10 +924,10 @@ html, body {
     text-transform: uppercase;
     backdrop-filter: blur(4px);
 }
-.src-otruyen { background: rgba(5, 150, 105, 0.88); }
-.src-mangadex { background: rgba(234, 88, 12, 0.88); }
 .src-archive { background: rgba(37, 99, 235, 0.88); }
 .src-cubari { background: rgba(219, 39, 119, 0.88); }
+.src-generic { background: rgba(79, 70, 229, 0.88); }
+.src-local { background: rgba(5, 150, 105, 0.88); }
 .comic-card-body {
     padding: 10px;
     display: flex;
@@ -1348,35 +1348,23 @@ html, body {
             <main class="main-col">
                 <section class="comic-url-bar no-print">
                     <div class="comic-url-inner">
-                        <!-- Auto Source Discovery & Health Check Bar -->
+                        <!-- Source Health Check Bar -->
                         <div class="source-health-bar">
                             <div class="source-pills" id="comicSourcePills">
-                                <button class="source-pill active" id="srcFilterAll" onclick="setComicSourceFilter('all')">
-                                    🌐 Tất cả nguồn
-                                </button>
-                                <button class="source-pill" id="srcFilterOTruyen" onclick="setComicSourceFilter('otruyen')">
-                                    <span id="dotOTruyen" class="status-dot dot-wait"></span>
-                                    <span>OTruyen (VI)</span>
-                                    <span id="msOTruyen" class="mono" style="font-size:10px;opacity:0.8;">...</span>
-                                </button>
-                                <button class="source-pill" id="srcFilterMangaDex" onclick="setComicSourceFilter('mangadex')">
-                                    <span id="dotMangaDex" class="status-dot dot-wait"></span>
-                                    <span>MangaDex</span>
-                                    <span id="msMangaDex" class="mono" style="font-size:10px;opacity:0.8;">...</span>
-                                </button>
-                                <button class="source-pill" id="srcFilterArchive" onclick="setComicSourceFilter('archive')">
+                                <div class="source-pill active" id="srcFilterArchive" style="cursor:default;">
                                     <span id="dotArchive" class="status-dot dot-wait"></span>
-                                    <span>Archive.org</span>
+                                    <span>🏛️ Internet Archive Comics</span>
                                     <span id="msArchive" class="mono" style="font-size:10px;opacity:0.8;">...</span>
-                                </button>
+                                </div>
+                                <span style="font-size:11.5px;color:var(--muted);">Hỗ trợ: Archive.org · Cubari JSON · Web HTML (Proxy) · CBZ/ZIP</span>
                             </div>
-                            <button class="btn" onclick="rescanComicSources()" title="Kiểm tra lại kết nối các nguồn truyện">🔄 Kiểm tra nguồn</button>
+                            <button class="btn" onclick="rescanComicSources()" title="Kiểm tra lại kết nối Archive.org">🔄 Kiểm tra nguồn</button>
                         </div>
 
                         <!-- 4 Sub-tabs -->
                         <div class="comic-subtabs">
                             <button id="cSubDiscover" class="comic-subtab active" onclick="switchComicSubTab('discover')">🌐 Khám phá</button>
-                            <button id="cSubSearch" class="comic-subtab" onclick="switchComicSubTab('search')">🔍 Tìm kiếm đa nguồn</button>
+                            <button id="cSubSearch" class="comic-subtab" onclick="switchComicSubTab('search')">🔍 Tìm kiếm</button>
                             <button id="cSubLibrary" class="comic-subtab" onclick="switchComicSubTab('library')">📚 Tủ truyện</button>
                             <button id="cSubLink" class="comic-subtab" onclick="switchComicSubTab('link')">🔗 Dán Link & CBZ</button>
                         </div>
@@ -1492,10 +1480,6 @@ html, body {
             </div>
             <input id="cDimmerSlider" type="range" min="0" max="75" step="5" style="width:100%;" oninput="setComicReaderSetting('dimmer', parseInt(this.value, 10))">
         </div>
-        <label class="toggle-row" style="padding-top:8px;border-top:1px solid #334155;">
-            <span>MangaDex: Data-Saver</span>
-            <input id="cDataSaverChk" type="checkbox" onchange="setComicReaderSetting('dataSaver', this.checked)">
-        </label>
     </div>
 
     <div id="comicReaderViewport" style="flex:1;overflow-y:auto;overflow-x:hidden;position:relative;background:#020617;"></div>
@@ -1536,7 +1520,7 @@ html, body {
             <button class="btn" style="padding:3px 7px;" onclick="closeProxyModal()">✕</button>
         </div>
         <p style="margin:0;font-size:12px;color:var(--muted);line-height:1.6;">
-            MangaDex & OTruyen kết nối trực tiếp không cần Proxy. CORS Proxy dùng khi tải link từ web truyện HTML bất kỳ hoặc ảnh bị chặn hotlink.
+            Internet Archive (Archive.org) kết nối trực tiếp không cần Proxy. CORS Proxy dùng khi tải link từ web truyện HTML bất kỳ, Cubari JSON bị chặn CORS hoặc ảnh bị chặn hotlink.
         </p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn" onclick="setProxyPreset('https://corsproxy.io/?')">corsproxy.io</button>
@@ -1657,30 +1641,24 @@ let proxyConfig = Object.assign({
     url: 'https://corsproxy.io/?', useForImages: false
 }, JSON.parse(localStorage.getItem('urs_proxy_config') || '{}'));
 let comicReaderSettings = Object.assign({
-    mode: 'webtoon', fit: 'width', widthPct: 100, dimmer: 0, dataSaver: false
+    mode: 'webtoon', fit: 'width', widthPct: 100, dimmer: 0
 }, JSON.parse(localStorage.getItem('urs_comic_reader_settings') || '{}'));
 
 let activeComic = null;
 let comicChapSortAsc = false;
 let comicChapQuery = '';
-let mdLangFilter = 'vi';
 let comicLocalUrls = [];
 let comicDiscovery = {
     initialized: false,
     subTab: 'discover', // discover | search | library | link
-    sourceFilter: 'all', // all | otruyen | mangadex | archive
-    category: 'truyen-moi', // truyen-moi | dang-phat-hanh | hoan-thanh | sap-ra-mat | pho-bien
-    genre: '',
-    genresList: [],
+    category: 'downloads', // downloads | publicdate | classic | rating
+    collection: 'all', // all | comic_books | comicstrips
     page: 1,
     items: [],
     loading: false,
     multiQuery: '',
     multiResults: [],
-    multiCounts: { otruyen: 0, mangadex: 0, archive: 0 },
     health: {
-        otruyen: { status: 'checking', ms: null },
-        mangadex: { status: 'checking', ms: null },
         archive: { status: 'checking', ms: null }
     }
 };
@@ -2657,7 +2635,7 @@ function toggleTtsPlayPause() {
 function stepTtsSentence(d) { if (!ttsState.sentences.length) return startTtsFromCurrentPage(); speakTtsSentence(Math.min(ttsState.sentences.length - 1, Math.max(0, ttsState.currentIndex + d))); }
 
 /* ============================================================================
- * 8. COMICS SPACE (AUTO DISCOVERY, MULTI-SEARCH, MANGADEX, OTRUYEN & READER)
+ * 8. COMICS SPACE (ARCHIVE.ORG, CUBARI JSON, GENERIC HTML & LOCAL CBZ)
  * ========================================================================== */
 const DEFAULT_FALLBACK_PROXIES = [
     'https://corsproxy.io/?url=',
@@ -2709,30 +2687,11 @@ async function apiFetchJson(url, timeoutMs = 6000) {
     }
 }
 
-/* --- OTruyen & MangaDex URL Builders (Fix 403 / 404) --- */
-function buildOTruyenCoverUrl(thumbUrl, appDomainCdn) {
-    if (!thumbUrl) return '';
-    const t = String(thumbUrl).trim();
-    if (/^https?:\/\//i.test(t)) return t;
-    const cdn = (appDomainCdn || 'https://img.otruyenapi.com').replace(/\/+$/, '');
-    if (t.startsWith('/uploads/')) return `${cdn}${t}`;
-    return `${cdn}/uploads/comics/${t.replace(/^\/+/, '')}`;
-}
-
-function buildMangaDexCover(mangaId, fileName) {
-    if (!mangaId || !fileName) return { cover: '', coverFallback: '' };
-    return {
-        cover: `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.256.jpg`,
-        coverFallback: `https://uploads.mangadex.org/covers/${mangaId}/${fileName}`
-    };
-}
-
 async function initComicDiscoveryIfNeeded() {
     renderComicContextBar();
     if (!comicDiscovery.initialized) {
         comicDiscovery.initialized = true;
         await checkComicSourcesHealth();
-        loadOTruyenGenres();
         await loadDiscoverComics(true);
     } else if (!activeComic) {
         renderComicSubTabView();
@@ -2740,7 +2699,7 @@ async function initComicDiscoveryIfNeeded() {
 }
 
 async function rescanComicSources() {
-    showToast('Đang kiểm tra kết nối 3 nguồn truyện...', 'info');
+    showToast('Đang kiểm tra kết nối Internet Archive...', 'info');
     await checkComicSourcesHealth();
     if (comicDiscovery.subTab === 'discover' && !activeComic) {
         await loadDiscoverComics(true);
@@ -2748,71 +2707,27 @@ async function rescanComicSources() {
 }
 
 function updateSourceHealthUI() {
-    const map = [
-        { key: 'otruyen', dot: 'dotOTruyen', ms: 'msOTruyen', btn: 'srcFilterOTruyen' },
-        { key: 'mangadex', dot: 'dotMangaDex', ms: 'msMangaDex', btn: 'srcFilterMangaDex' },
-        { key: 'archive', dot: 'dotArchive', ms: 'msArchive', btn: 'srcFilterArchive' }
-    ];
-    map.forEach(({ key, dot, ms, btn }) => {
-        const st = comicDiscovery.health[key];
-        const dotEl = document.getElementById(dot);
-        const msEl = document.getElementById(ms);
-        if (dotEl && msEl) {
-            dotEl.className = 'status-dot ' + (st.status === 'ok' ? 'dot-ok' : st.status === 'proxy' ? 'dot-proxy' : st.status === 'err' ? 'dot-err' : 'dot-wait');
-            msEl.textContent = st.status === 'ok' ? `${st.ms}ms` : st.status === 'proxy' ? `Proxy ${st.ms}ms` : st.status === 'err' ? 'Lỗi' : '...';
-        }
-        document.getElementById(btn)?.classList.toggle('active', comicDiscovery.sourceFilter === key);
-    });
-    document.getElementById('srcFilterAll')?.classList.toggle('active', comicDiscovery.sourceFilter === 'all');
+    const st = comicDiscovery.health.archive;
+    const dotEl = document.getElementById('dotArchive');
+    const msEl = document.getElementById('msArchive');
+    if (dotEl && msEl) {
+        dotEl.className = 'status-dot ' + (st.status === 'ok' ? 'dot-ok' : st.status === 'proxy' ? 'dot-proxy' : st.status === 'err' ? 'dot-err' : 'dot-wait');
+        msEl.textContent = st.status === 'ok' ? `${st.ms}ms` : st.status === 'proxy' ? `Proxy ${st.ms}ms` : st.status === 'err' ? 'Lỗi' : '...';
+    }
 }
 
 async function checkComicSourcesHealth() {
-    const sources = [
-        { key: 'otruyen', name: 'OTruyen', url: 'https://otruyenapi.com/v1/api/the-loai' },
-        { key: 'mangadex', name: 'MangaDex', url: 'https://api.mangadex.org/manga?limit=1&contentRating[]=safe' },
-        { key: 'archive', name: 'Archive.org', url: 'https://archive.org/advancedsearch.php?q=collection:comics&rows=1&output=json' }
-    ];
-
-    sources.forEach(s => { comicDiscovery.health[s.key] = { status: 'checking', ms: null }; });
+    comicDiscovery.health.archive = { status: 'checking', ms: null };
     updateSourceHealthUI();
-
-    const failedNames = [];
-    await Promise.allSettled(sources.map(async (s) => {
-        const t0 = performance.now();
-        try {
-            const { viaProxy } = await apiFetchJson(s.url, 6000);
-            comicDiscovery.health[s.key] = { status: viaProxy ? 'proxy' : 'ok', ms: Math.round(performance.now() - t0) };
-        } catch (_) {
-            comicDiscovery.health[s.key] = { status: 'err', ms: null };
-            failedNames.push(s.name);
-        }
-        updateSourceHealthUI();
-    }));
-
-    if (failedNames.length) {
-        showToast(`Nguồn tạm không phản hồi (đã tự bỏ qua): ${failedNames.join(', ')}`, 'warning');
-    }
-}
-
-async function loadOTruyenGenres() {
-    if (comicDiscovery.health.otruyen.status === 'err') return;
+    const t0 = performance.now();
     try {
-        const { data: json } = await apiFetchJson('https://otruyenapi.com/v1/api/the-loai', 6000);
-        comicDiscovery.genresList = json?.data?.items || [];
-        if (comicDiscovery.subTab === 'discover') renderComicContextBar();
-    } catch (_) {}
-}
-
-function setComicSourceFilter(src) {
-    comicDiscovery.sourceFilter = src;
-    updateSourceHealthUI();
-    if (comicDiscovery.subTab === 'discover') {
-        activeComic = null;
-        loadDiscoverComics(true);
-    } else if (comicDiscovery.subTab === 'search' && comicDiscovery.multiResults.length) {
-        activeComic = null;
-        renderComicSubTabView();
+        const { viaProxy } = await apiFetchJson('https://archive.org/advancedsearch.php?q=collection:comics&rows=1&output=json', 6000);
+        comicDiscovery.health.archive = { status: viaProxy ? 'proxy' : 'ok', ms: Math.round(performance.now() - t0) };
+    } catch (_) {
+        comicDiscovery.health.archive = { status: 'err', ms: null };
+        showToast('Archive.org tạm không phản hồi. Bạn vẫn có thể mở CBZ/ZIP hoặc dán link trực tiếp.', 'warning');
     }
+    updateSourceHealthUI();
 }
 
 function switchComicSubTab(tab) {
@@ -2837,18 +2752,18 @@ function renderComicContextBar() {
 
     if (tab === 'discover') {
         const cats = [
-            { id: 'truyen-moi', label: '🆕 Mới cập nhật' },
-            { id: 'dang-phat-hanh', label: '🔥 Đang phát hành' },
-            { id: 'hoan-thanh', label: '✅ Hoàn thành' },
-            { id: 'sap-ra-mat', label: '⏳ Sắp ra mắt' },
-            { id: 'pho-bien', label: '⭐ Phổ biến' }
+            { id: 'downloads', label: '🔥 Phổ biến nhất' },
+            { id: 'publicdate', label: '🆕 Mới thêm' },
+            { id: 'classic', label: '📜 Cổ điển' },
+            { id: 'rating', label: '⭐ Đánh giá cao' }
         ];
         bar.innerHTML = `
             <div class="comic-filter-bar">
-                ${cats.map(c => `<button class="btn ${comicDiscovery.category === c.id && !comicDiscovery.genre ? 'btn-active' : ''}" onclick="setDiscoverCategory('${c.id}')">${c.label}</button>`).join('')}
-                <select class="select" style="width:auto;min-width:150px;" onchange="setDiscoverGenre(this.value)">
-                    <option value="">🏷️ Tất cả thể loại</option>
-                    ${comicDiscovery.genresList.map(g => `<option value="${escapeHTML(g.slug)}" ${comicDiscovery.genre === g.slug ? 'selected' : ''}>${escapeHTML(g.name)}</option>`).join('')}
+                ${cats.map(c => `<button class="btn ${comicDiscovery.category === c.id ? 'btn-active' : ''}" onclick="setDiscoverCategory('${c.id}')">${c.label}</button>`).join('')}
+                <select class="select" style="width:auto;min-width:165px;" onchange="setDiscoverCollection(this.value)">
+                    <option value="all" ${comicDiscovery.collection === 'all' ? 'selected' : ''}>📚 Tất cả Comics</option>
+                    <option value="comic_books" ${comicDiscovery.collection === 'comic_books' ? 'selected' : ''}>🦸 Comic Books</option>
+                    <option value="comicstrips" ${comicDiscovery.collection === 'comicstrips' ? 'selected' : ''}>🗞️ Comic Strips</option>
                 </select>
             </div>`;
     } else if (tab === 'search') {
@@ -2856,14 +2771,14 @@ function renderComicContextBar() {
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <input type="text" id="multiSearchInput" class="input" style="flex:1;min-width:200px;" value="${escapeHTML(comicDiscovery.multiQuery)}"
                     onkeydown="if(event.key==='Enter') handleMultiSourceSearch()"
-                    placeholder="Tìm song song trên OTruyen, MangaDex & Archive.org (VD: One Piece, Batman...)">
-                <button class="btn btn-indigo" onclick="handleMultiSourceSearch()">🔍 Tìm đa nguồn</button>
+                    placeholder="Tìm truyện tranh trên Internet Archive (VD: Batman, Captain Marvel, Sci-Fi...)">
+                <button class="btn btn-indigo" onclick="handleMultiSourceSearch()">🔍 Tìm kiếm</button>
             </div>`;
     } else if (tab === 'link') {
         bar.innerHTML = `
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <input type="url" id="comicUrlInput" class="input" style="flex:1;min-width:200px;" oninput="updateUrlBadge()" onkeydown="if(event.key==='Enter') handleLoadComicUrl()"
-                    placeholder="Dán link MangaDex, OTruyen, Archive.org, Cubari JSON hoặc Web HTML...">
+                    placeholder="Dán link Archive.org, Cubari JSON (.json) hoặc Web HTML (qua CORS Proxy)...">
                 <span id="urlSourceBadge" class="badge hidden"></span>
                 <button class="btn btn-indigo" onclick="handleLoadComicUrl()">Tải truyện</button>
                 <button class="btn" onclick="document.getElementById('comicCbzInput').click()">🗜️ Mở CBZ/ZIP</button>
@@ -2876,13 +2791,12 @@ function renderComicContextBar() {
 
 function setDiscoverCategory(cat) {
     comicDiscovery.category = cat;
-    comicDiscovery.genre = '';
     renderComicContextBar();
     loadDiscoverComics(true);
 }
 
-function setDiscoverGenre(slug) {
-    comicDiscovery.genre = slug;
+function setDiscoverCollection(col) {
+    comicDiscovery.collection = col;
     renderComicContextBar();
     loadDiscoverComics(true);
 }
@@ -2893,96 +2807,36 @@ async function loadDiscoverComics(reset = false) {
     if (reset) {
         comicDiscovery.page = 1;
         comicDiscovery.items = [];
-        renderComicLoading('Đang tự động tải danh sách truyện từ các nguồn hoạt động...');
+        renderComicLoading('Đang tải danh sách truyện từ Internet Archive...');
     }
 
     const page = comicDiscovery.page;
-    const src = comicDiscovery.sourceFilter;
-    const isAlive = (k) => comicDiscovery.health[k]?.status !== 'err';
-    const tasks = [];
+    const sortMap = {
+        downloads: 'downloads desc',
+        publicdate: 'publicdate desc',
+        classic: 'date asc',
+        rating: 'avg_rating desc'
+    };
+    const sortExpr = sortMap[comicDiscovery.category] || 'downloads desc';
+    const colQuery = comicDiscovery.collection === 'all'
+        ? 'collection:(comics OR comics_inbox)'
+        : `collection:${comicDiscovery.collection}`;
 
-    // 1. OTruyen API (Auto-Skip if health === err)
-    if ((src === 'all' || src === 'otruyen') && (src === 'otruyen' || isAlive('otruyen'))) {
-        tasks.push((async () => {
-            try {
-                let url = '';
-                if (comicDiscovery.genre) {
-                    url = `https://otruyenapi.com/v1/api/the-loai/${encodeURIComponent(comicDiscovery.genre)}?page=${page}`;
-                } else {
-                    const listSlug = comicDiscovery.category === 'pho-bien' ? 'truyen-moi' : comicDiscovery.category;
-                    url = `https://otruyenapi.com/v1/api/danh-sach/${listSlug}?page=${page}`;
-                }
-                const { data: j } = await apiFetchJson(url, 6000);
-                const cdn = j?.data?.APP_DOMAIN_CDN_IMAGE || 'https://img.otruyenapi.com';
-                return (j?.data?.items || []).map(it => ({
-                    source: 'otruyen',
-                    slug: it.slug,
-                    title: it.name,
-                    cover: buildOTruyenCoverUrl(it.thumb_url, cdn),
-                    coverFallback: '',
-                    latest: it.chaptersLatest?.[0]?.chapter_name ? `Chap ${it.chaptersLatest[0].chapter_name}` : (it.status || 'OTruyen'),
-                    tag: (it.category || []).slice(0, 1).map(c => c.name).join('')
-                }));
-            } catch (_) { return []; }
-        })());
-    }
-
-    // 2. MangaDex API (Auto-Skip if health === err)
-    if ((src === 'all' || src === 'mangadex') && !comicDiscovery.genre && (src === 'mangadex' || isAlive('mangadex'))) {
-        tasks.push((async () => {
-            try {
-                const limit = 24;
-                const offset = (page - 1) * limit;
-                const order = comicDiscovery.category === 'pho-bien'
-                    ? 'order[followedCount]=desc'
-                    : 'order[latestUploadedChapter]=desc';
-                const statusParam = comicDiscovery.category === 'hoan-thanh'
-                    ? '&status[]=completed'
-                    : comicDiscovery.category === 'dang-phat-hanh' ? '&status[]=ongoing' : '';
-                const url = `https://api.mangadex.org/manga?limit=${limit}&offset=${offset}&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive&hasAvailableChapters=true&${order}${statusParam}`;
-                const { data: j } = await apiFetchJson(url, 6000);
-                return (j?.data || []).map(it => {
-                    const a = it.attributes || {};
-                    const fn = (it.relationships || []).find(r => r.type === 'cover_art')?.attributes?.fileName;
-                    const { cover, coverFallback } = buildMangaDexCover(it.id, fn);
-                    return {
-                        source: 'mangadex',
-                        mdId: it.id,
-                        title: a.title?.vi || a.title?.en || Object.values(a.title || {})[0] || 'MangaDex',
-                        cover,
-                        coverFallback,
-                        latest: a.lastChapter ? `Chap ${a.lastChapter}` : (a.status || 'MangaDex'),
-                        tag: a.originalLanguage ? a.originalLanguage.toUpperCase() : ''
-                    };
-                });
-            } catch (_) { return []; }
-        })());
-    }
-
-    // 3. Internet Archive Comics (Auto-Skip if health === err)
-    if ((src === 'all' || src === 'archive') && !comicDiscovery.genre && (src === 'archive' || isAlive('archive'))) {
-        tasks.push((async () => {
-            try {
-                const url = `https://archive.org/advancedsearch.php?q=collection:(comics%20OR%20comics_inbox)%20AND%20mediatype:texts&fl[]=identifier,title,creator,date,downloads&sort[]=downloads%20desc&rows=16&page=${page}&output=json`;
-                const { data: j } = await apiFetchJson(url, 6000);
-                return (j?.response?.docs || []).map(doc => ({
-                    source: 'archive',
-                    identifier: doc.identifier,
-                    title: doc.title || doc.identifier,
-                    cover: `https://archive.org/services/img/${encodeURIComponent(doc.identifier)}`,
-                    coverFallback: '',
-                    latest: doc.date ? String(doc.date).slice(0, 4) : 'Public Domain',
-                    tag: 'Comic'
-                }));
-            } catch (_) { return []; }
-        })());
-    }
-
-    const results = await Promise.all(tasks);
-    const merged = [];
-    const maxLen = Math.max(0, ...results.map(r => r.length));
-    for (let i = 0; i < maxLen; i++) {
-        results.forEach(arr => { if (arr[i]) merged.push(arr[i]); });
+    let merged = [];
+    try {
+        const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(colQuery + ' AND mediatype:texts')}&fl[]=identifier,title,creator,date,downloads&sort[]=${encodeURIComponent(sortExpr)}&rows=24&page=${page}&output=json`;
+        const { data: j } = await apiFetchJson(url, 8000);
+        merged = (j?.response?.docs || []).map(doc => ({
+            source: 'archive',
+            identifier: doc.identifier,
+            title: doc.title || doc.identifier,
+            cover: `https://archive.org/services/img/${encodeURIComponent(doc.identifier)}`,
+            coverFallback: '',
+            latest: doc.date ? String(doc.date).slice(0, 4) : 'Public Domain',
+            tag: 'Archive'
+        }));
+    } catch (_) {
+        merged = [];
     }
 
     comicDiscovery.items = reset ? merged : [...comicDiscovery.items, ...merged];
@@ -2996,55 +2850,26 @@ async function handleMultiSourceSearch() {
     const kw = (input ? input.value : comicDiscovery.multiQuery || '').trim();
     if (!kw) return showToast('Vui lòng nhập tên truyện cần tìm', 'warning');
     comicDiscovery.multiQuery = kw;
-    renderComicLoading(`Đang tìm "${kw}" song song trên các nguồn hoạt động...`);
+    renderComicLoading(`Đang tìm "${kw}" trên Internet Archive...`);
 
-    const isAlive = (k) => comicDiscovery.health[k]?.status !== 'err';
+    let arList = [];
+    try {
+        const q = encodeURIComponent(`(${kw}) AND collection:(comics OR comics_inbox OR comic_books OR comicstrips) AND mediatype:texts`);
+        const { data: j } = await apiFetchJson(`https://archive.org/advancedsearch.php?q=${q}&fl[]=identifier,title,date&rows=24&output=json`, 8000);
+        arList = (j?.response?.docs || []).map(doc => ({
+            source: 'archive',
+            identifier: doc.identifier,
+            title: doc.title || doc.identifier,
+            cover: `https://archive.org/services/img/${encodeURIComponent(doc.identifier)}`,
+            coverFallback: '',
+            latest: doc.date ? String(doc.date).slice(0, 4) : 'Archive',
+            tag: 'Comic'
+        }));
+    } catch (_) {
+        arList = [];
+    }
 
-    const [otList, mdList, arList] = await Promise.all([
-        !isAlive('otruyen') ? Promise.resolve([]) : (async () => {
-            try {
-                const { data: j } = await apiFetchJson(`https://otruyenapi.com/v1/api/tim-kiem?keyword=${encodeURIComponent(kw)}`, 6000);
-                const cdn = j?.data?.APP_DOMAIN_CDN_IMAGE || 'https://img.otruyenapi.com';
-                return (j?.data?.items || []).map(it => ({
-                    source: 'otruyen', slug: it.slug, title: it.name,
-                    cover: buildOTruyenCoverUrl(it.thumb_url, cdn), coverFallback: '',
-                    latest: it.chaptersLatest?.[0]?.chapter_name ? `Chap ${it.chaptersLatest[0].chapter_name}` : 'OTruyen', tag: ''
-                }));
-            } catch (_) { return []; }
-        })(),
-        !isAlive('mangadex') ? Promise.resolve([]) : (async () => {
-            try {
-                const { data: j } = await apiFetchJson(`https://api.mangadex.org/manga?title=${encodeURIComponent(kw)}&limit=24&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive&order[relevance]=desc`, 6000);
-                return (j?.data || []).map(it => {
-                    const a = it.attributes || {}, fn = (it.relationships || []).find(r => r.type === 'cover_art')?.attributes?.fileName;
-                    const { cover, coverFallback } = buildMangaDexCover(it.id, fn);
-                    return {
-                        source: 'mangadex', mdId: it.id,
-                        title: a.title?.vi || a.title?.en || Object.values(a.title || {})[0] || 'MangaDex',
-                        cover, coverFallback,
-                        latest: a.lastChapter ? `Chap ${a.lastChapter}` : (a.status || 'MangaDex'), tag: ''
-                    };
-                });
-            } catch (_) { return []; }
-        })(),
-        !isAlive('archive') ? Promise.resolve([]) : (async () => {
-            try {
-                const q = encodeURIComponent(`(${kw}) AND collection:(comics OR comics_inbox) AND mediatype:texts`);
-                const { data: j } = await apiFetchJson(`https://archive.org/advancedsearch.php?q=${q}&fl[]=identifier,title,date&rows=12&output=json`, 6000);
-                return (j?.response?.docs || []).map(doc => ({
-                    source: 'archive', identifier: doc.identifier, title: doc.title || doc.identifier,
-                    cover: `https://archive.org/services/img/${encodeURIComponent(doc.identifier)}`, coverFallback: '',
-                    latest: doc.date ? String(doc.date).slice(0, 4) : 'Archive', tag: 'Comic'
-                }));
-            } catch (_) { return []; }
-        })()
-    ]);
-
-    comicDiscovery.multiCounts = { otruyen: otList.length, mangadex: mdList.length, archive: arList.length };
-    const lists = [otList, mdList, arList];
-    const merged = [], maxLen = Math.max(0, ...lists.map(l => l.length));
-    for (let i = 0; i < maxLen; i++) lists.forEach(l => { if (l[i]) merged.push(l[i]); });
-    comicDiscovery.multiResults = merged;
+    comicDiscovery.multiResults = arList;
     renderComicSubTabView();
 }
 
@@ -3061,9 +2886,7 @@ function handleCoverFallback(imgEl) {
 
 function buildComicCardHtml(r) {
     let onClick = `openComicFromLibrary('${escapeHTML(r.id || '').replace(/'/g, "\\'")}')`;
-    if (r.source === 'otruyen') onClick = `loadOTruyenComic('${escapeHTML(r.slug)}')`;
-    else if (r.source === 'mangadex') onClick = `loadMangaDexComic('${escapeHTML(r.mdId)}')`;
-    else if (r.source === 'archive') onClick = `loadArchiveComic('${escapeHTML(r.identifier)}')`;
+    if (r.source === 'archive') onClick = `loadArchiveComic('${escapeHTML(r.identifier)}')`;
     else if (r.source === 'cubari') onClick = `loadCubariJsonComic('${escapeHTML(r.url || '').replace(/'/g, "\\'")}')`;
     const badgeCls = `src-${r.source}`;
     return `
@@ -3091,7 +2914,7 @@ function renderComicSubTabView() {
 
     if (tab === 'discover') {
         if (!comicDiscovery.items.length) {
-            stage.innerHTML = `<div class="center-scroll"><div class="hero-card"><div class="hero-icon">🌐</div><h2>Chưa tải được danh sách truyện</h2><p>Hãy thử bấm <strong>🔄 Quét lại nguồn</strong> hoặc chuyển đổi nguồn khác.</p></div></div>`;
+            stage.innerHTML = `<div class="center-scroll"><div class="hero-card"><div class="hero-icon">🏛️</div><h2>Chưa tải được danh sách truyện</h2><p>Hãy thử bấm <strong>🔄 Kiểm tra nguồn</strong> hoặc mở tệp <strong>.CBZ / .ZIP</strong> tại mục <strong>Dán Link & CBZ</strong>.</p></div></div>`;
             return;
         }
         stage.innerHTML = `
@@ -3101,20 +2924,14 @@ function renderComicSubTabView() {
             </div>`;
     } else if (tab === 'search') {
         if (!comicDiscovery.multiQuery) {
-            stage.innerHTML = `<div class="center-scroll"><div class="hero-card"><div class="hero-icon">🔍</div><h2>Tìm kiếm đa nguồn</h2><p>Nhập tên truyện ở ô phía trên để tìm song song trên cả <strong>OTruyen (Tiếng Việt)</strong> và <strong>MangaDex</strong> cùng lúc.</p></div></div>`;
+            stage.innerHTML = `<div class="center-scroll"><div class="hero-card"><div class="hero-icon">🔍</div><h2>Tìm kiếm truyện tranh</h2><p>Nhập tên truyện ở ô phía trên để tìm trong kho truyện tranh miễn phí <strong>Internet Archive Comics</strong>.</p></div></div>`;
             return;
         }
-        const filtered = comicDiscovery.sourceFilter === 'all'
-            ? comicDiscovery.multiResults
-            : comicDiscovery.multiResults.filter(r => r.source === comicDiscovery.sourceFilter);
+        const filtered = comicDiscovery.multiResults;
         stage.innerHTML = `
             <div style="max-width:1060px;margin:0 auto 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12.5px;">
                 <strong>Kết quả cho "${escapeHTML(comicDiscovery.multiQuery)}" (${filtered.length})</strong>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <span class="badge" style="background:var(--success-soft);color:var(--success);">OTruyen: ${comicDiscovery.multiCounts.otruyen}</span>
-                    <span class="badge" style="background:var(--warning-soft);color:var(--warning);">MangaDex: ${comicDiscovery.multiCounts.mangadex}</span>
-                    <span class="badge">Archive: ${comicDiscovery.multiCounts.archive}</span>
-                </div>
+                <span class="badge">Archive.org: ${filtered.length}</span>
             </div>
             ${filtered.length ? `<div class="comic-grid">${filtered.map(buildComicCardHtml).join('')}</div>` : `<div class="empty-hint">Không tìm thấy truyện phù hợp.</div>`}`;
     } else if (tab === 'library') {
@@ -3125,8 +2942,6 @@ function renderComicSubTabView() {
         const cards = comicLibrary.map(c => ({
             id: c.id,
             source: c.source,
-            slug: c.slug,
-            mdId: c.id.replace('md_', ''),
             identifier: c.identifier || c.id.replace('ar_', ''),
             url: c.url,
             title: c.title,
@@ -3140,7 +2955,7 @@ function renderComicSubTabView() {
                 <div class="hero-card">
                     <div class="hero-icon">🔗</div>
                     <h2>Dán Link Truyện hoặc Mở Tệp CBZ/ZIP</h2>
-                    <p>Hỗ trợ nhận diện tự động URL từ <strong>MangaDex</strong>, <strong>OTruyen</strong>, hoặc bất kỳ trang web truyện HTML nào qua <strong>CORS Proxy</strong>. Bạn cũng có thể mở trực tiếp tệp <strong>.CBZ / .ZIP</strong> hoặc <strong>Thư mục ảnh</strong> trên máy.</p>
+                    <p>Hỗ trợ nhận diện tự động URL từ <strong>Internet Archive (Archive.org)</strong>, file <strong>Cubari JSON</strong>, hoặc bất kỳ trang web truyện HTML nào qua <strong>CORS Proxy</strong>. Bạn cũng có thể mở trực tiếp tệp <strong>.CBZ / .ZIP</strong> hoặc <strong>Thư mục ảnh</strong> trên máy.</p>
                 </div>
             </div>`;
     }
@@ -3150,9 +2965,7 @@ function updateUrlBadge() {
     const u = (document.getElementById('comicUrlInput')?.value || '').trim(), b = document.getElementById('urlSourceBadge');
     if (!b) return;
     let txt = '';
-    if (/mangadex\.org\/title\/([0-9a-f-]{36})/i.test(u)) txt = '✓ MangaDex API';
-    else if (/otruyen|\/truyen-tranh\/([^/?#]+)/i.test(u)) txt = '✓ OTruyen API';
-    else if (/archive\.org\/details\/([^/?#]+)/i.test(u)) txt = '✓ Archive.org';
+    if (/archive\.org\/details\/([^/?#]+)/i.test(u)) txt = '✓ Archive.org';
     else if (/\.json(\?.*)?$/i.test(u)) txt = '✓ Cubari JSON';
     else if (/^https?:\/\//i.test(u)) txt = '✓ Web HTML (Proxy)';
     b.classList.toggle('hidden', !txt); if (txt) b.textContent = txt;
@@ -3176,111 +2989,30 @@ function renderComicLibrarySidebar() {
 function toggleSaveComic() {
     if (!activeComic) return;
     if (comicLibrary.some(c => c.id === activeComic.id)) { comicLibrary = comicLibrary.filter(c => c.id !== activeComic.id); showToast('Đã xóa khỏi Tủ truyện', 'info'); }
-    else { comicLibrary.unshift({ id: activeComic.id, source: activeComic.source, title: activeComic.title, cover: activeComic.cover, url: activeComic.url, slug: activeComic.slug || '' }); showToast('Đã lưu vào Tủ truyện', 'success'); }
+    else { comicLibrary.unshift({ id: activeComic.id, source: activeComic.source, title: activeComic.title, cover: activeComic.cover, url: activeComic.url, identifier: activeComic.identifier || '' }); showToast('Đã lưu vào Tủ truyện', 'success'); }
     localStorage.setItem('urs_comic_library', JSON.stringify(comicLibrary)); renderComicLibrarySidebar(); renderComicDetail();
 }
 function removeComicFromLibrary(id, e) { if (e) e.stopPropagation(); comicLibrary = comicLibrary.filter(c => c.id !== id); localStorage.setItem('urs_comic_library', JSON.stringify(comicLibrary)); renderComicLibrarySidebar(); if (activeComic?.id === id) renderComicDetail(); }
 async function openComicFromLibrary(id) {
     const it = comicLibrary.find(c => c.id === id); if (!it) return;
     if (window.innerWidth <= 768) document.getElementById('comicsSidebar').classList.add('mobile-closed');
-    if (it.source === 'mangadex') await loadMangaDexComic(it.id.replace('md_', ''));
-    else if (it.source === 'otruyen') await loadOTruyenComic(it.slug || it.id.replace('ot_', ''));
-    else if (it.source === 'archive') await loadArchiveComic(it.identifier || it.id.replace('ar_', ''));
+    if (it.source === 'archive') await loadArchiveComic(it.identifier || it.id.replace('ar_', ''));
     else if (it.source === 'cubari') await loadCubariJsonComic(it.url);
-    else await loadGenericHtmlComic(it.url);
+    else if (it.source === 'generic') await loadGenericHtmlComic(it.url);
+    else showToast('Nguồn truyện này không còn được hỗ trợ', 'warning');
 }
 async function handleLoadComicUrl() {
     const u = (document.getElementById('comicUrlInput')?.value || '').trim(); if (!u) return showToast('Vui lòng dán đường dẫn truyện', 'warning');
-    const md = u.match(/mangadex\.org\/title\/([0-9a-f-]{36})/i); if (md) return loadMangaDexComic(md[1]);
-    const ot = u.match(/truyen-tranh\/([^/?#]+)/i); if (ot) return loadOTruyenComic(ot[1]);
     const ar = u.match(/archive\.org\/details\/([^/?#]+)/i); if (ar) return loadArchiveComic(ar[1]);
     if (/\.json(\?.*)?$/i.test(u)) return loadCubariJsonComic(u);
     if (/^https?:\/\//i.test(u)) return loadGenericHtmlComic(u);
     showToast('URL không hợp lệ', 'error');
 }
-async function loadMangaDexComic(uuid) {
-    renderComicLoading('Đang tải từ MangaDex...');
-    try {
-        const { data: j } = await apiFetchJson(`https://api.mangadex.org/manga/${uuid}?includes[]=cover_art&includes[]=author`);
-        const d = j.data, a = d.attributes || {};
-        const fn = (d.relationships || []).find(r => r.type === 'cover_art')?.attributes?.fileName;
-        const { cover, coverFallback } = buildMangaDexCover(uuid, fn);
-        activeComic = {
-            id: 'md_' + uuid,
-            mdId: uuid,
-            source: 'mangadex',
-            title: a.title?.vi || a.title?.en || Object.values(a.title || {})[0] || 'MangaDex',
-            author: (d.relationships || []).find(r => r.type === 'author')?.attributes?.name || 'Đang cập nhật',
-            description: a.description?.vi || a.description?.en || Object.values(a.description || {})[0] || '',
-            cover,
-            coverFallback,
-            url: `https://mangadex.org/title/${uuid}`,
-            chapters: await fetchMangaDexChapters(uuid, mdLangFilter)
-        };
-        renderComicLibrarySidebar(); renderComicDetail();
-    } catch (e) { showToast('Lỗi MangaDex: ' + e.message, 'error'); renderComicHomeView(); }
-}
-
-async function fetchMangaDexChapters(uuid, lang) {
-    let url = `https://api.mangadex.org/manga/${uuid}/feed?limit=100&offset=0&order[chapter]=desc&includes[]=scanlation_group&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica`;
-    if (lang && lang !== 'all') url += `&translatedLanguage[]=${encodeURIComponent(lang)}`;
-    const { data: j } = await apiFetchJson(url);
-    return (j.data || []).map(ch => {
-        const a = ch.attributes || {};
-        const g = (ch.relationships || []).find(r => r.type === 'scanlation_group')?.attributes?.name || '';
-        const isExt = Boolean(a.externalUrl && (!a.pages || a.pages === 0));
-        return {
-            id: ch.id,
-            title: (a.chapter ? `Chap ${a.chapter}` : 'Oneshot') + (a.title ? `: ${a.title}` : ''),
-            meta: `[${(a.translatedLanguage || '').toUpperCase()}]${g ? ' · ' + g : ''}${isExt ? ' · 🔗 Ngoài' : ''}`,
-            externalUrl: a.externalUrl || null,
-            pages: a.pages ?? 0,
-            source: 'mangadex'
-        };
-    });
-}
-
-async function changeMangaDexLang(l) {
-    mdLangFilter = l;
-    if (activeComic?.source === 'mangadex') {
-        activeComic.chapters = await fetchMangaDexChapters(activeComic.mdId, l);
-        renderComicDetail();
-    }
-}
-
-async function loadOTruyenComic(slug) {
-    renderComicLoading('Đang tải từ OTruyen...');
-    try {
-        const { data: res } = await apiFetchJson(`https://otruyenapi.com/v1/api/truyen-tranh/${encodeURIComponent(slug)}`);
-        const it = res?.data?.item;
-        if (!it) throw new Error('Không tìm thấy truyện trên OTruyen');
-        const cdn = res?.data?.APP_DOMAIN_CDN_IMAGE || 'https://img.otruyenapi.com';
-        activeComic = {
-            id: 'ot_' + slug,
-            slug,
-            source: 'otruyen',
-            title: it.name || slug,
-            author: (it.author || []).join(', ') || 'Đang cập nhật',
-            description: (it.content || '').replace(/<[^>]+>/g, ''),
-            cover: buildOTruyenCoverUrl(it.thumb_url, cdn),
-            coverFallback: '',
-            url: `https://otruyenapi.com/v1/api/truyen-tranh/${slug}`,
-            chapters: [...(it.chapters?.[0]?.server_data || [])].reverse().map((c, i) => ({
-                id: c.chapter_api_data || String(i),
-                title: `Chap ${c.chapter_name}${c.chapter_title ? ': ' + c.chapter_title : ''}`,
-                meta: 'OTruyen',
-                apiUrl: c.chapter_api_data,
-                source: 'otruyen'
-            }))
-        };
-        renderComicLibrarySidebar(); renderComicDetail();
-    } catch (e) { showToast('Lỗi OTruyen: ' + e.message, 'error'); renderComicHomeView(); }
-}
 
 async function loadArchiveComic(identifier) {
     renderComicLoading('Đang tải thông tin từ Internet Archive...');
     try {
-        const j = await (await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`)).json();
+        const { data: j } = await apiFetchJson(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, 8000);
         const meta = j.metadata || {}, files = j.files || [];
         const imgFiles = files.filter(f => /\.(jpe?g|png|webp)$/i.test(f.name) && !/_thumb\.|_itemimage\./i.test(f.name))
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -3394,7 +3126,6 @@ function renderComicDetail() {
             <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
                 <strong style="font-size:14px;">📑 Danh sách chương (${activeComic.chapters.length})</strong>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                    ${activeComic.source === 'mangadex' ? `<select class="select" style="width:auto;" onchange="changeMangaDexLang(this.value)"><option value="vi" ${mdLangFilter === 'vi' ? 'selected' : ''}>🇻🇳 Tiếng Việt</option><option value="en" ${mdLangFilter === 'en' ? 'selected' : ''}>🇬🇧 Tiếng Anh</option><option value="all" ${mdLangFilter === 'all' ? 'selected' : ''}>🌐 Tất cả</option></select>` : ''}
                     <input class="input" style="width:150px;" value="${escapeHTML(comicChapQuery)}" oninput="comicChapQuery=this.value;renderComicDetail()" placeholder="🔍 Tìm chap...">
                     <button class="btn" onclick="comicChapSortAsc=!comicChapSortAsc;renderComicDetail()">${comicChapSortAsc ? '⬆️ Cũ nhất' : '⬇️ Mới nhất'}</button>
                 </div>
@@ -3431,49 +3162,6 @@ async function openComicChapterByIndex(idx) {
         let images = [];
         if (ch.source === 'local') {
             images = (ch.localImages || []).map(u => ({ url: u, fallbacks: [] }));
-        } else if (ch.source === 'mangadex') {
-            // Handle external chapters (e.g., MangaPlus) gracefully instead of 404
-            if (ch.externalUrl && (!ch.pages || ch.pages === 0)) {
-                document.getElementById('comicReaderViewport').innerHTML = `
-                    <div class="center-scroll" style="flex-direction:column;gap:14px;text-align:center;max-width:440px;margin:0 auto;">
-                        <div style="font-size:40px;">🔗</div>
-                        <div style="font-size:15px;font-weight:700;color:#f1f5f9;">Chương này được phát hành trên trang gốc</div>
-                        <div style="font-size:12.5px;color:#94a3b8;line-height:1.6;">
-                            MangaDex không lưu trữ ảnh cho chương này (thường do bản quyền chính thức như MangaPlus / Comikey). Bạn có thể mở liên kết gốc để đọc trực tiếp.
-                        </div>
-                        <a href="${escapeHTML(ch.externalUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-indigo" style="text-decoration:none;padding:9px 16px;">
-                            🌐 Mở liên kết gốc
-                        </a>
-                    </div>`;
-                return;
-            }
-            // Always fetch fresh at-home server (never cache baseUrl)
-            const { data: j } = await apiFetchJson(`https://api.mangadex.org/at-home/server/${ch.id}`);
-            const base = (j.baseUrl || '').replace(/\/+$/, '');
-            const hash = j.chapter?.hash;
-            const dataFiles = j.chapter?.data || [];
-            const saverFiles = j.chapter?.dataSaver || [];
-            if (!base || !hash || (!dataFiles.length && !saverFiles.length)) {
-                throw new Error('MangaDex không trả về danh sách ảnh cho chương này');
-            }
-            const useSaver = comicReaderSettings.dataSaver && saverFiles.length;
-            const primaryList = useSaver ? saverFiles : dataFiles;
-            const altList = useSaver ? dataFiles : saverFiles;
-            const pFolder = useSaver ? 'data-saver' : 'data';
-            const aFolder = useSaver ? 'data' : 'data-saver';
-            images = primaryList.map((f, i) => ({
-                url: `${base}/${pFolder}/${hash}/${f}`,
-                fallbacks: altList[i] ? [`${base}/${aFolder}/${hash}/${altList[i]}`] : []
-            }));
-        } else if (ch.source === 'otruyen') {
-            const { data: res } = await apiFetchJson(ch.apiUrl);
-            const domainCdn = (res?.data?.domain_cdn || 'https://sv1.otruyencdn.com').replace(/\/+$/, '');
-            const chapterPath = (res?.data?.item?.chapter_path || '').replace(/^\/+|\/+$/g, '');
-            const chapterImgs = res?.data?.item?.chapter_image || [];
-            images = chapterImgs.map(img => ({
-                url: `${domainCdn}/${chapterPath}/${String(img.image_file || '').replace(/^\/+/, '')}`,
-                fallbacks: []
-            })).filter(x => x.url && !x.url.endsWith('/'));
         } else if (ch.source === 'archive') {
             comicReaderSettings.mode = 'ltr';
             syncComicReaderSettingsUI();
@@ -3697,9 +3385,8 @@ function syncComicReaderSettingsUI() {
     document.getElementById('cWidthSlider').value = comicReaderSettings.widthPct; document.getElementById('cWidthVal').textContent = comicReaderSettings.widthPct + '%';
     document.getElementById('cDimmerSlider').value = comicReaderSettings.dimmer; document.getElementById('cDimmerVal').textContent = comicReaderSettings.dimmer + '%';
     document.getElementById('comicDimmer').style.opacity = (comicReaderSettings.dimmer / 100).toFixed(2);
-    document.getElementById('cDataSaverChk').checked = comicReaderSettings.dataSaver;
 }
-function setComicReaderSetting(k, v) { comicReaderSettings[k] = v; localStorage.setItem('urs_comic_reader_settings', JSON.stringify(comicReaderSettings)); syncComicReaderSettingsUI(); if (k === 'dataSaver' && activeComic?.source === 'mangadex') openComicChapterByIndex(comicReaderState.chapterIdx); else if (k !== 'dimmer') renderComicReaderViewport(); }
+function setComicReaderSetting(k, v) { comicReaderSettings[k] = v; localStorage.setItem('urs_comic_reader_settings', JSON.stringify(comicReaderSettings)); syncComicReaderSettingsUI(); if (k !== 'dimmer') renderComicReaderViewport(); }
 async function downloadCurrentChapterCbz() {
     if (!comicReaderState.images.length) return;
     const btn = document.getElementById('cbzDownloadBtn'), old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '⏳ Đang nén...';
