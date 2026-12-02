@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="no-referrer">
 <title>Reader Online</title>
 
 <!-- Google Font: Inter -->
@@ -1326,9 +1327,10 @@ html, body {
 
     <div id="comicBottomHud" class="hud-bar hud-bottom">
         <button id="cPrevChapBtn" class="btn" style="background:#1e293b;color:#f1f5f9;border-color:#334155;" onclick="navigateComicChapter(-1)">◀ Trước</button>
-        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;justify-content:center;">
-            <select id="comicChapterSelect" class="select" style="max-width:240px;background:#1e293b;color:#f1f5f9;border-color:#334155;" onchange="openComicChapterByIndex(parseInt(this.value, 10))"></select>
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;justify-content:center;flex-wrap:wrap;">
+            <select id="comicChapterSelect" class="select" style="max-width:220px;background:#1e293b;color:#f1f5f9;border-color:#334155;" onchange="openComicChapterByIndex(parseInt(this.value, 10))"></select>
             <span id="comicPageCounter" class="mono" style="font-size:11.5px;color:#cbd5e1;white-space:nowrap;">0 / 0</span>
+            <span id="comicLoadStatusBadge" class="badge" style="background:rgba(16,185,129,0.18);color:#34d399;font-size:10.5px;">⚡ Trực tiếp · 0/0</span>
         </div>
         <button id="cNextChapBtn" class="btn" style="background:#1e293b;color:#f1f5f9;border-color:#334155;" onclick="navigateComicChapter(1)">Sau ▶</button>
     </div>
@@ -1488,7 +1490,16 @@ let comicChapSortAsc = false;
 let comicChapQuery = '';
 let mdLangFilter = 'vi';
 let comicLocalUrls = [];
-let comicReaderState = { open: false, chapterIdx: -1, images: [], currentPage: 0, hudVisible: true };
+let comicReaderState = {
+    open: false,
+    chapterIdx: -1,
+    images: [], // Array of { url, fallbacks: [] }
+    currentPage: 0,
+    hudVisible: true,
+    loadedSet: new Set(),
+    usedFallback: false,
+    observer: null
+};
 
 /* ============================================================================
  * 2. INDEXEDDB STORAGE ("UniversalReaderDB" / store "files")
@@ -2591,31 +2602,61 @@ function renderComicDetail() {
 async function openComicChapterByIndex(idx) {
     if (!activeComic || idx < 0 || idx >= activeComic.chapters.length) return;
     const ch = activeComic.chapters[idx];
-    comicReaderState = { open: true, chapterIdx: idx, images: [], currentPage: 0, hudVisible: true };
+    if (comicReaderState.observer) { comicReaderState.observer.disconnect(); comicReaderState.observer = null; }
+    comicReaderState = {
+        open: true,
+        chapterIdx: idx,
+        images: [],
+        currentPage: 0,
+        hudVisible: true,
+        loadedSet: new Set(),
+        usedFallback: false,
+        observer: null
+    };
     document.getElementById('comicReaderOverlay').classList.remove('hidden');
     document.getElementById('comicReaderTitle').textContent = activeComic.title;
     document.getElementById('comicReaderChapter').textContent = ch.title;
     document.getElementById('comicChapterSelect').innerHTML = activeComic.chapters.map((c, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${escapeHTML(c.title)}</option>`).join('');
     document.getElementById('cPrevChapBtn').disabled = idx >= activeComic.chapters.length - 1;
     document.getElementById('cNextChapBtn').disabled = idx <= 0;
+    updateComicLoadStatusBadge();
     syncComicReaderSettingsUI(); applyComicHud();
     document.getElementById('comicReaderViewport').innerHTML = `<div class="center-scroll"><div class="spinner"></div></div>`;
 
     try {
         let images = [];
-        if (ch.source === 'local') images = ch.localImages || [];
-        else if (ch.source === 'mangadex') {
-            const j = await (await fetch(`https://api.mangadex.org/at-home/server/${ch.id}`)).json(), sv = comicReaderSettings.dataSaver && j.chapter?.dataSaver?.length;
-            images = (sv ? j.chapter.dataSaver : (j.chapter?.data || [])).map(f => `${j.baseUrl}/${sv ? 'data-saver' : 'data'}/${j.chapter.hash}/${f}`);
+        if (ch.source === 'local') {
+            images = (ch.localImages || []).map(u => ({ url: u, fallbacks: [] }));
+        } else if (ch.source === 'mangadex') {
+            const j = await (await fetch(`https://api.mangadex.org/at-home/server/${ch.id}`)).json();
+            const base = j.baseUrl, hash = j.chapter?.hash;
+            const dataFiles = j.chapter?.data || [];
+            const saverFiles = j.chapter?.dataSaver || [];
+            const useSaver = comicReaderSettings.dataSaver && saverFiles.length;
+            const primaryList = useSaver ? saverFiles : dataFiles;
+            const altList = useSaver ? dataFiles : saverFiles;
+            const pFolder = useSaver ? 'data-saver' : 'data';
+            const aFolder = useSaver ? 'data' : 'data-saver';
+            images = primaryList.map((f, i) => ({
+                url: `${base}/${pFolder}/${hash}/${f}`,
+                fallbacks: altList[i] ? [`${base}/${aFolder}/${hash}/${altList[i]}`] : []
+            }));
         } else if (ch.source === 'otruyen') {
             const j = await (await fetch(ch.apiUrl)).json();
-            images = (j?.data?.item?.chapter_image || []).map(f => `${j.data.domain_cdn}/${j.data.item.chapter_path}/${f.image_file}`);
+            const domain = j?.data?.domain_cdn || '', path = j?.data?.item?.chapter_path || '';
+            images = (j?.data?.item?.chapter_image || []).map(f => ({
+                url: `${domain}/${path}/${f.image_file}`,
+                fallbacks: []
+            }));
         } else {
             const doc = new DOMParser().parseFromString(await (await fetch(buildProxyUrl(ch.pageUrl))).text(), 'text/html'), seen = new Set();
             doc.querySelectorAll('img').forEach(img => {
-                const raw = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('src') || '';
+                const raw = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src') || img.getAttribute('src') || '';
                 if (!raw || raw.startsWith('data:') || /(logo|icon|avatar|banner|ads|spinner)/i.test(raw)) return;
-                try { const abs = new URL(raw.trim(), ch.pageUrl).href; if (!seen.has(abs)) { seen.add(abs); images.push(abs); } } catch (_) {}
+                try {
+                    const abs = new URL(raw.trim(), ch.pageUrl).href;
+                    if (!seen.has(abs)) { seen.add(abs); images.push({ url: abs, fallbacks: [] }); }
+                } catch (_) {}
             });
         }
         if (!images.length) throw new Error('Không tìm thấy ảnh trong chương');
@@ -2627,34 +2668,175 @@ async function openComicChapterByIndex(idx) {
         document.getElementById('comicReaderViewport').innerHTML = `<div class="center-scroll" style="flex-direction:column;gap:10px;"><div style="color:#f87171;font-weight:700;">⚠️ ${escapeHTML(e.message)}</div><button class="btn btn-indigo" onclick="openComicChapterByIndex(${idx})">🔄 Thử lại</button></div>`;
     }
 }
-function getComicImgUrl(url, forceProxy = false) { if (!url || url.startsWith('blob:') || url.startsWith('data:')) return url; return ((forceProxy || (proxyConfig.useForImages && activeComic?.source === 'generic')) && proxyConfig.url) ? buildProxyUrl(url) : url; }
+
+/* --- Direct Image Loader (No Proxy by default, no crossorigin, Smart Fallback Chain) --- */
+function updateComicLoadStatusBadge() {
+    const badge = document.getElementById('comicLoadStatusBadge');
+    if (!badge) return;
+    const total = comicReaderState.images.length;
+    const loaded = comicReaderState.loadedSet.size;
+    if (comicReaderState.usedFallback) {
+        badge.textContent = `⚡ Dự phòng · ${loaded}/${total}`;
+        badge.style.background = 'rgba(245,158,11,0.2)';
+        badge.style.color = '#fbbf24';
+    } else {
+        badge.textContent = `⚡ Trực tiếp · ${loaded}/${total}`;
+        badge.style.background = 'rgba(16,185,129,0.18)';
+        badge.style.color = '#34d399';
+    }
+}
+
+function loadImageDirect(imgEl, url, fallbackUrls = [], pageIdx = -1) {
+    if (!imgEl || !url) return;
+    imgEl.referrerPolicy = 'no-referrer';
+    imgEl.decoding = 'async';
+    imgEl.removeAttribute('crossorigin');
+
+    const isLocal = url.startsWith('blob:') || url.startsWith('data:');
+    const queue = isLocal ? [url] : [
+        url,
+        url.startsWith('http://') ? url.replace(/^http:\/\//i, 'https://') : null,
+        ...(fallbackUrls || []),
+        url + (url.includes('?') ? '&' : '?') + 'retry=' + Date.now()
+    ].filter((v, i, arr) => v && arr.indexOf(v) === i);
+
+    let step = 0;
+    imgEl.dataset.started = '1';
+
+    imgEl.onload = () => {
+        imgEl.style.minHeight = '0';
+        imgEl.style.background = 'transparent';
+        if (pageIdx >= 0) {
+            comicReaderState.loadedSet.add(pageIdx);
+            if (step > 0) comicReaderState.usedFallback = true;
+            updateComicLoadStatusBadge();
+        }
+    };
+
+    imgEl.onerror = () => {
+        step++;
+        if (step < queue.length) {
+            imgEl.src = queue[step];
+        } else {
+            imgEl.onerror = null;
+            handleComicImgErr(imgEl, pageIdx);
+        }
+    };
+
+    imgEl.src = queue[0];
+}
+
+function preloadDirectImages(startIdx, count = 3) {
+    const total = comicReaderState.images.length;
+    for (let k = startIdx + 1; k <= Math.min(total - 1, startIdx + count); k++) {
+        const item = comicReaderState.images[k];
+        if (!item) continue;
+        const domImg = document.querySelector(`img[data-wt-idx="${k}"]`);
+        if (domImg) {
+            if (!domImg.dataset.started) loadImageDirect(domImg, item.url, item.fallbacks, k);
+        } else {
+            const im = new Image();
+            im.referrerPolicy = 'no-referrer';
+            im.decoding = 'async';
+            im.src = item.url;
+        }
+    }
+}
+
 function renderComicReaderViewport() {
+    if (comicReaderState.observer) { comicReaderState.observer.disconnect(); comicReaderState.observer = null; }
     const vp = document.getElementById('comicReaderViewport'), total = comicReaderState.images.length;
     const st = comicReaderSettings.fit === 'height' ? 'max-height:100vh;width:auto;object-fit:contain;' : `width:${comicReaderSettings.widthPct}%;max-width:100%;height:auto;`;
+    updateComicLoadStatusBadge();
+
     if (comicReaderSettings.mode === 'webtoon') {
-        vp.innerHTML = `<div class="webtoon-strip" style="padding:56px 0 64px;" onclick="toggleComicHud()">${comicReaderState.images.map((u, i) => `<img src="${escapeHTML(getComicImgUrl(u))}" referrerpolicy="no-referrer" loading="lazy" style="${st}" onerror="handleComicImgErr(this,${i})">`).join('')}</div>`;
-        document.getElementById('comicPageCounter').textContent = `${total} trang`; vp.scrollTop = 0;
+        vp.innerHTML = `<div class="webtoon-strip" style="padding:56px 0 64px;" onclick="toggleComicHud()">${comicReaderState.images.map((_, i) => `<img data-wt-idx="${i}" alt="Trang ${i + 1}" referrerpolicy="no-referrer" decoding="async" style="${st}min-height:240px;background:#0f172a;">`).join('')}</div>`;
+        document.getElementById('comicPageCounter').textContent = `${total} trang`;
+        vp.scrollTop = 0;
+
+        const imgs = Array.from(vp.querySelectorAll('img[data-wt-idx]'));
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                const imgEl = entry.target;
+                const idx = parseInt(imgEl.dataset.wtIdx, 10);
+                observer.unobserve(imgEl);
+                const item = comicReaderState.images[idx];
+                if (item && !imgEl.dataset.started) {
+                    loadImageDirect(imgEl, item.url, item.fallbacks, idx);
+                }
+                preloadDirectImages(idx, 3);
+            });
+        }, { root: vp, rootMargin: '600px 0px' });
+
+        comicReaderState.observer = observer;
+        imgs.forEach(im => observer.observe(im));
+        // Eagerly kick off first 3 pages immediately
+        if (imgs[0]) {
+            const first = comicReaderState.images[0];
+            if (first && !imgs[0].dataset.started) loadImageDirect(imgs[0], first.url, first.fallbacks, 0);
+            preloadDirectImages(0, 3);
+        }
     } else {
         const i = Math.min(Math.max(0, comicReaderState.currentPage), total - 1); comicReaderState.currentPage = i;
-        vp.innerHTML = `<div id="cPagedStage" style="height:100%;width:100%;display:flex;align-items:center;justify-content:center;overflow:auto;position:relative;"><div onclick="handleComicTap('left')" style="position:fixed;left:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><div onclick="toggleComicHud()" style="position:fixed;left:25%;right:25%;top:56px;bottom:56px;z-index:20;cursor:pointer;"></div><div onclick="handleComicTap('right')" style="position:fixed;right:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><img src="${escapeHTML(getComicImgUrl(comicReaderState.images[i]))}" referrerpolicy="no-referrer" style="${st}" onerror="handleComicImgErr(this,${i})"></div>`;
+        vp.innerHTML = `<div id="cPagedStage" style="height:100%;width:100%;display:flex;align-items:center;justify-content:center;overflow:auto;position:relative;"><div onclick="handleComicTap('left')" style="position:fixed;left:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><div onclick="toggleComicHud()" style="position:fixed;left:25%;right:25%;top:56px;bottom:56px;z-index:20;cursor:pointer;"></div><div onclick="handleComicTap('right')" style="position:fixed;right:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><img id="cPagedImg" alt="Trang ${i + 1}" referrerpolicy="no-referrer" decoding="async" style="${st}"></div>`;
         document.getElementById('comicPageCounter').textContent = `${i + 1} / ${total}`;
-        for (let k = i + 1; k <= Math.min(total - 1, i + 3); k++) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = getComicImgUrl(comicReaderState.images[k]); }
+        const item = comicReaderState.images[i];
+        loadImageDirect(document.getElementById('cPagedImg'), item.url, item.fallbacks, i);
+        preloadDirectImages(i, 3);
+
         let sx = 0, sy = 0; const stEl = document.getElementById('cPagedStage');
         stEl.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
         stEl.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) stepComicPage(comicReaderSettings.mode === 'rtl' ? (dx > 0 ? 1 : -1) : (dx < 0 ? 1 : -1)); }, { passive: true });
     }
 }
+
 function handleComicImgErr(imgEl, idx) {
+    const item = comicReaderState.images[idx];
+    const rawUrl = item ? item.url : '';
     const box = document.createElement('div');
-    box.style.cssText = 'margin:24px auto;padding:16px;border-radius:12px;background:#0f172a;border:1px solid #334155;text-align:center;max-width:300px;';
-    box.innerHTML = `<div style="font-size:12px;color:#f87171;margin-bottom:8px;">⚠️ Lỗi tải trang ${idx + 1}</div><div style="display:flex;justify-content:center;gap:6px;"><button class="btn" onclick="retryComicImg(this,${idx},false)">🔄 Thử lại</button><button class="btn btn-indigo" onclick="retryComicImg(this,${idx},true)">🌐 Proxy</button></div>`;
+    box.style.cssText = 'margin:24px auto;padding:16px;border-radius:14px;background:#0f172a;border:1px solid #334155;text-align:center;max-width:360px;';
+    box.innerHTML = `
+        <div style="font-size:12px;color:#f87171;font-weight:700;margin-bottom:10px;">⚠️ Không thể tải trực tiếp trang ${idx + 1}</div>
+        <div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;">
+            <button class="btn" style="background:#1e293b;color:#f1f5f9;border-color:#334155;" onclick="retryComicImg(this,${idx},false)">🔄 Thử lại</button>
+            ${rawUrl ? `<a href="${escapeHTML(rawUrl)}" target="_blank" rel="noopener noreferrer" class="btn" style="background:#1e293b;color:#f1f5f9;border-color:#334155;text-decoration:none;">🔗 Mở tab mới</a>` : ''}
+            <button class="btn btn-indigo" onclick="retryComicImg(this,${idx},true)">🌐 Thử qua Proxy</button>
+        </div>`;
     imgEl.replaceWith(box);
 }
-function retryComicImg(btn, idx, useProxy) { const im = document.createElement('img'); im.referrerPolicy = 'no-referrer'; im.src = getComicImgUrl(comicReaderState.images[idx], useProxy); im.onerror = () => handleComicImgErr(im, idx); btn.closest('div').parentElement.replaceWith(im); }
+
+function retryComicImg(btn, idx, useProxy) {
+    const item = comicReaderState.images[idx];
+    if (!item) return;
+    const st = comicReaderSettings.fit === 'height' ? 'max-height:100vh;width:auto;object-fit:contain;' : `width:${comicReaderSettings.widthPct}%;max-width:100%;height:auto;`;
+    const im = document.createElement('img');
+    im.alt = `Trang ${idx + 1}`;
+    im.style.cssText = st;
+    btn.closest('div').parentElement.replaceWith(im);
+
+    if (useProxy) {
+        if (!proxyConfig.url) {
+            showToast('Chưa cấu hình URL CORS Proxy', 'warning');
+            handleComicImgErr(im, idx);
+            return;
+        }
+        comicReaderState.usedFallback = true;
+        loadImageDirect(im, buildProxyUrl(item.url), [], idx);
+    } else {
+        loadImageDirect(im, item.url, item.fallbacks, idx);
+    }
+}
+
 function handleComicTap(side) { stepComicPage(comicReaderSettings.mode === 'rtl' ? (side === 'left' ? 1 : -1) : (side === 'right' ? 1 : -1)); }
 function stepComicPage(d) { const n = comicReaderState.currentPage + d; if (n < 0) return navigateComicChapter(-1); if (n >= comicReaderState.images.length) return navigateComicChapter(1); comicReaderState.currentPage = n; renderComicReaderViewport(); }
 function navigateComicChapter(dir) { const t = comicReaderState.chapterIdx - dir; if (t >= 0 && t < activeComic.chapters.length) openComicChapterByIndex(t); }
-function closeComicReader() { comicReaderState.open = false; document.getElementById('comicReaderOverlay').classList.add('hidden'); renderComicDetail(); }
+function closeComicReader() {
+    if (comicReaderState.observer) { comicReaderState.observer.disconnect(); comicReaderState.observer = null; }
+    comicReaderState.open = false;
+    document.getElementById('comicReaderOverlay').classList.add('hidden');
+    renderComicDetail();
+}
 function toggleComicHud() { comicReaderState.hudVisible = !comicReaderState.hudVisible; applyComicHud(); }
 function applyComicHud() {
     document.getElementById('comicTopHud').classList.toggle('hud-hidden-top', !comicReaderState.hudVisible);
@@ -2681,9 +2863,11 @@ async function downloadCurrentChapterCbz() {
     try {
         const zip = new JSZip(); let ok = 0;
         for (let i = 0; i < comicReaderState.images.length; i++) {
-            try { const r = await fetch(getComicImgUrl(comicReaderState.images[i])); if (!r.ok) continue; const b = await r.blob(); zip.file(`page_${String(i + 1).padStart(3, '0')}.${(b.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, b); ok++; } catch (_) {}
+            const rawUrl = comicReaderState.images[i].url;
+            const fetchUrl = (proxyConfig.useForImages && proxyConfig.url && !rawUrl.startsWith('blob:')) ? buildProxyUrl(rawUrl) : rawUrl;
+            try { const r = await fetch(fetchUrl); if (!r.ok) continue; const b = await r.blob(); zip.file(`page_${String(i + 1).padStart(3, '0')}.${(b.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, b); ok++; } catch (_) {}
         }
-        if (!ok) throw new Error('Không tải được ảnh nào (CORS). Hãy bật "Dùng Proxy cho ảnh".');
+        if (!ok) throw new Error('Nguồn ảnh chặn CORS khi tải dữ liệu nhị phân (fetch). Bạn có thể bật "Dùng Proxy cho ảnh" trong Cấu hình CORS Proxy để đóng gói .CBZ.');
         const ch = activeComic.chapters[comicReaderState.chapterIdx], a = document.createElement('a');
         a.href = URL.createObjectURL(await zip.generateAsync({ type: 'blob' }));
         a.download = `${activeComic.title}_${ch.title}`.replace(/[\\/:*?"<>|]/g, '_') + '.cbz'; a.click(); URL.revokeObjectURL(a.href);
