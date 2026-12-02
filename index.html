@@ -846,6 +846,7 @@ html, body {
 }
 .dot-ok { background: #10b981; box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25); }
 .dot-wait { background: #f59e0b; animation: pulseDot 1s infinite; }
+.dot-proxy { background: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25); }
 .dot-err { background: #ef4444; }
 @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
@@ -925,6 +926,22 @@ html, body {
 }
 .src-otruyen { background: rgba(5, 150, 105, 0.88); }
 .src-mangadex { background: rgba(234, 88, 12, 0.88); }
+.src-archive { background: rgba(37, 99, 235, 0.88); }
+.src-comick { background: rgba(124, 58, 237, 0.88); }
+.src-xkcd { background: rgba(15, 23, 42, 0.88); }
+.src-cubari { background: rgba(219, 39, 119, 0.88); }
+.xkcd-alt-box {
+    max-width: 720px;
+    margin: 14px auto 0;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: rgba(30, 41, 59, 0.92);
+    border: 1px solid #334155;
+    color: #e2e8f0;
+    font-size: 13px;
+    line-height: 1.6;
+    text-align: center;
+}
 .comic-card-body {
     padding: 10px;
     display: flex;
@@ -1361,6 +1378,21 @@ html, body {
                                     <span>MangaDex</span>
                                     <span id="msMangaDex" class="mono" style="font-size:10px;opacity:0.8;">...</span>
                                 </button>
+                                <button class="source-pill" id="srcFilterArchive" onclick="setComicSourceFilter('archive')">
+                                    <span id="dotArchive" class="status-dot dot-wait"></span>
+                                    <span>Archive.org</span>
+                                    <span id="msArchive" class="mono" style="font-size:10px;opacity:0.8;">...</span>
+                                </button>
+                                <button class="source-pill" id="srcFilterComick" onclick="setComicSourceFilter('comick')">
+                                    <span id="dotComick" class="status-dot dot-wait"></span>
+                                    <span>Comick.io</span>
+                                    <span id="msComick" class="mono" style="font-size:10px;opacity:0.8;">...</span>
+                                </button>
+                                <button class="source-pill" id="srcFilterXkcd" onclick="setComicSourceFilter('xkcd')">
+                                    <span id="dotXkcd" class="status-dot dot-wait"></span>
+                                    <span>XKCD</span>
+                                    <span id="msXkcd" class="mono" style="font-size:10px;opacity:0.8;">...</span>
+                                </button>
                             </div>
                             <button class="btn" onclick="rescanComicSources()" title="Kiểm tra lại kết nối các nguồn truyện">🔄 Quét lại nguồn</button>
                         </div>
@@ -1660,7 +1692,7 @@ let comicLocalUrls = [];
 let comicDiscovery = {
     initialized: false,
     subTab: 'discover', // discover | search | library | link
-    sourceFilter: 'all', // all | otruyen | mangadex
+    sourceFilter: 'all', // all | otruyen | mangadex | archive | comick | xkcd
     category: 'truyen-moi', // truyen-moi | dang-phat-hanh | hoan-thanh | pho-bien
     genre: '',
     genresList: [],
@@ -1669,10 +1701,14 @@ let comicDiscovery = {
     loading: false,
     multiQuery: '',
     multiResults: [],
-    multiCounts: { otruyen: 0, mangadex: 0 },
+    multiCounts: { otruyen: 0, mangadex: 0, archive: 0, comick: 0, xkcd: 0 },
+    xkcdLatestNum: 0,
     health: {
         otruyen: { status: 'checking', ms: null },
-        mangadex: { status: 'checking', ms: null }
+        mangadex: { status: 'checking', ms: null },
+        archive: { status: 'checking', ms: null },
+        comick: { status: 'checking', ms: null },
+        xkcd: { status: 'checking', ms: null }
     }
 };
 let comicReaderState = {
@@ -2616,7 +2652,62 @@ function stepTtsSentence(d) { if (!ttsState.sentences.length) return startTtsFro
 /* ============================================================================
  * 8. COMICS SPACE (AUTO DISCOVERY, MULTI-SEARCH, MANGADEX, OTRUYEN & READER)
  * ========================================================================== */
-function buildProxyUrl(t) { const b = (proxyConfig.url || '').trim(); if (!b) return t; return b.includes('{url}') ? b.replace('{url}', encodeURIComponent(t)) : b + encodeURIComponent(t); }
+const DEFAULT_FALLBACK_PROXIES = [
+    'https://corsproxy.io/?url=',
+    'https://api.allorigins.win/raw?url='
+];
+
+function buildProxyUrl(targetUrl, customBase) {
+    const b = (customBase !== undefined ? customBase : (proxyConfig.url || '')).trim();
+    if (!b) return targetUrl;
+    if (b.includes('{url}')) return b.replace('{url}', encodeURIComponent(targetUrl));
+    if (b.endsWith('?') || b.endsWith('=')) return b + encodeURIComponent(targetUrl);
+    return b + encodeURIComponent(targetUrl);
+}
+
+/**
+ * Smart JSON fetch: calls directly with no custom headers (avoids CORS preflight / 403).
+ * Automatically falls back to configured CORS Proxy + default fallback proxies on network/CORS/403 failure.
+ */
+async function apiFetchJson(url) {
+    try {
+        const res = await fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return { data: await res.json(), viaProxy: false };
+    } catch (directErr) {
+        const proxyCandidates = [
+            (proxyConfig.url || '').trim(),
+            ...DEFAULT_FALLBACK_PROXIES
+        ].filter((v, i, arr) => v && arr.indexOf(v) === i);
+
+        for (const pBase of proxyCandidates) {
+            try {
+                const res = await fetch(buildProxyUrl(url, pBase), { mode: 'cors', referrerPolicy: 'no-referrer' });
+                if (!res.ok) continue;
+                return { data: await res.json(), viaProxy: true };
+            } catch (_) {}
+        }
+        throw directErr;
+    }
+}
+
+/* --- OTruyen & MangaDex URL Builders (Fix 403 / 404) --- */
+function buildOTruyenCoverUrl(thumbUrl, appDomainCdn) {
+    if (!thumbUrl) return '';
+    const t = String(thumbUrl).trim();
+    if (/^https?:\/\//i.test(t)) return t;
+    const cdn = (appDomainCdn || 'https://img.otruyenapi.com').replace(/\/+$/, '');
+    if (t.startsWith('/uploads/')) return `${cdn}${t}`;
+    return `${cdn}/uploads/comics/${t.replace(/^\/+/, '')}`;
+}
+
+function buildMangaDexCover(mangaId, fileName) {
+    if (!mangaId || !fileName) return { cover: '', coverFallback: '' };
+    return {
+        cover: `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.256.jpg`,
+        coverFallback: `https://uploads.mangadex.org/covers/${mangaId}/${fileName}`
+    };
+}
 
 async function initComicDiscoveryIfNeeded() {
     renderComicContextBar();
@@ -2640,58 +2731,66 @@ async function rescanComicSources() {
 
 function updateSourceHealthUI() {
     const map = [
-        { key: 'otruyen', dot: 'dotOTruyen', ms: 'msOTruyen' },
-        { key: 'mangadex', dot: 'dotMangaDex', ms: 'msMangaDex' }
+        { key: 'otruyen', dot: 'dotOTruyen', ms: 'msOTruyen', btn: 'srcFilterOTruyen' },
+        { key: 'mangadex', dot: 'dotMangaDex', ms: 'msMangaDex', btn: 'srcFilterMangaDex' },
+        { key: 'archive', dot: 'dotArchive', ms: 'msArchive', btn: 'srcFilterArchive' },
+        { key: 'comick', dot: 'dotComick', ms: 'msComick', btn: 'srcFilterComick' },
+        { key: 'xkcd', dot: 'dotXkcd', ms: 'msXkcd', btn: 'srcFilterXkcd' }
     ];
-    map.forEach(({ key, dot, ms }) => {
+    map.forEach(({ key, dot, ms, btn }) => {
         const st = comicDiscovery.health[key];
         const dotEl = document.getElementById(dot);
         const msEl = document.getElementById(ms);
-        if (!dotEl || !msEl) return;
-        dotEl.className = 'status-dot ' + (st.status === 'ok' ? 'dot-ok' : st.status === 'err' ? 'dot-err' : 'dot-wait');
-        msEl.textContent = st.status === 'ok' ? `${st.ms}ms` : st.status === 'err' ? 'Lỗi' : '...';
+        if (dotEl && msEl) {
+            dotEl.className = 'status-dot ' + (st.status === 'ok' ? 'dot-ok' : st.status === 'proxy' ? 'dot-proxy' : st.status === 'err' ? 'dot-err' : 'dot-wait');
+            msEl.textContent = st.status === 'ok' ? `${st.ms}ms` : st.status === 'proxy' ? `Proxy ${st.ms}ms` : st.status === 'err' ? (key === 'comick' ? 'Cần Proxy' : 'Lỗi') : '...';
+        }
+        document.getElementById(btn)?.classList.toggle('active', comicDiscovery.sourceFilter === key);
     });
     document.getElementById('srcFilterAll')?.classList.toggle('active', comicDiscovery.sourceFilter === 'all');
-    document.getElementById('srcFilterOTruyen')?.classList.toggle('active', comicDiscovery.sourceFilter === 'otruyen');
-    document.getElementById('srcFilterMangaDex')?.classList.toggle('active', comicDiscovery.sourceFilter === 'mangadex');
 }
 
 async function checkComicSourcesHealth() {
-    comicDiscovery.health.otruyen = { status: 'checking', ms: null };
-    comicDiscovery.health.mangadex = { status: 'checking', ms: null };
+    ['otruyen', 'mangadex', 'archive', 'comick', 'xkcd'].forEach(k => {
+        comicDiscovery.health[k] = { status: 'checking', ms: null };
+    });
     updateSourceHealthUI();
 
-    const pingOTruyen = (async () => {
+    const pingSmart = async (key, url) => {
         const t0 = performance.now();
         try {
-            const res = await fetch('https://otruyenapi.com/v1/api/the-loai');
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            comicDiscovery.health.otruyen = { status: 'ok', ms: Math.round(performance.now() - t0) };
+            const { viaProxy } = await apiFetchJson(url);
+            comicDiscovery.health[key] = { status: viaProxy ? 'proxy' : 'ok', ms: Math.round(performance.now() - t0) };
         } catch (_) {
-            comicDiscovery.health.otruyen = { status: 'err', ms: null };
+            comicDiscovery.health[key] = { status: 'err', ms: null };
+        }
+        updateSourceHealthUI();
+    };
+
+    const pingXkcd = (async () => {
+        const t0 = performance.now();
+        try {
+            const { data: j, viaProxy } = await apiFetchJson('https://xkcd.vercel.app/?comic=latest');
+            if (j?.num) comicDiscovery.xkcdLatestNum = j.num;
+            comicDiscovery.health.xkcd = { status: viaProxy ? 'proxy' : 'ok', ms: Math.round(performance.now() - t0) };
+        } catch (_) {
+            comicDiscovery.health.xkcd = { status: 'err', ms: null };
         }
         updateSourceHealthUI();
     })();
 
-    const pingMangaDex = (async () => {
-        const t0 = performance.now();
-        try {
-            const res = await fetch('https://api.mangadex.org/manga?limit=1');
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            comicDiscovery.health.mangadex = { status: 'ok', ms: Math.round(performance.now() - t0) };
-        } catch (_) {
-            comicDiscovery.health.mangadex = { status: 'err', ms: null };
-        }
-        updateSourceHealthUI();
-    })();
-
-    await Promise.allSettled([pingOTruyen, pingMangaDex]);
+    await Promise.allSettled([
+        pingSmart('otruyen', 'https://otruyenapi.com/v1/api/the-loai'),
+        pingSmart('mangadex', 'https://api.mangadex.org/manga?limit=1&contentRating[]=safe'),
+        pingSmart('archive', 'https://archive.org/advancedsearch.php?q=collection:comics&rows=1&output=json'),
+        pingSmart('comick', 'https://api.comick.fun/top?type=trending&comic_types=manga&limit=1'),
+        pingXkcd
+    ]);
 }
 
 async function loadOTruyenGenres() {
     try {
-        const res = await fetch('https://otruyenapi.com/v1/api/the-loai');
-        const json = await res.json();
+        const { data: json } = await apiFetchJson('https://otruyenapi.com/v1/api/the-loai');
         comicDiscovery.genresList = json?.data?.items || [];
         if (comicDiscovery.subTab === 'discover') renderComicContextBar();
     } catch (_) {}
@@ -2734,6 +2833,7 @@ function renderComicContextBar() {
             { id: 'truyen-moi', label: '🆕 Mới cập nhật' },
             { id: 'dang-phat-hanh', label: '🔥 Đang phát hành' },
             { id: 'hoan-thanh', label: '✅ Hoàn thành' },
+            { id: 'sap-ra-mat', label: '⏳ Sắp ra mắt' },
             { id: 'pho-bien', label: '⭐ Phổ biến' }
         ];
         bar.innerHTML = `
@@ -2743,20 +2843,22 @@ function renderComicContextBar() {
                     <option value="">🏷️ Tất cả thể loại</option>
                     ${comicDiscovery.genresList.map(g => `<option value="${escapeHTML(g.slug)}" ${comicDiscovery.genre === g.slug ? 'selected' : ''}>${escapeHTML(g.name)}</option>`).join('')}
                 </select>
+                ${comicDiscovery.sourceFilter === 'xkcd' ? `<button class="btn btn-indigo" onclick="loadRandomXkcd()">🎲 XKCD Ngẫu nhiên</button>` : ''}
             </div>`;
     } else if (tab === 'search') {
         bar.innerHTML = `
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <input type="text" id="multiSearchInput" class="input" style="flex:1;min-width:200px;" value="${escapeHTML(comicDiscovery.multiQuery)}"
                     onkeydown="if(event.key==='Enter') handleMultiSourceSearch()"
-                    placeholder="Tìm song song trên OTruyen & MangaDex (VD: One Piece, Solo Leveling...)">
+                    placeholder="Tìm song song trên 5 nguồn (VD: One Piece, Batman, số tập XKCD...)">
                 <button class="btn btn-indigo" onclick="handleMultiSourceSearch()">🔍 Tìm đa nguồn</button>
+                <button class="btn" onclick="loadRandomXkcd()">🎲 XKCD Ngẫu nhiên</button>
             </div>`;
     } else if (tab === 'link') {
         bar.innerHTML = `
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <input type="url" id="comicUrlInput" class="input" style="flex:1;min-width:200px;" oninput="updateUrlBadge()" onkeydown="if(event.key==='Enter') handleLoadComicUrl()"
-                    placeholder="Dán link MangaDex, OTruyen, hoặc bất kỳ trang web truyện HTML nào...">
+                    placeholder="Dán link MangaDex, OTruyen, Archive.org, Comick.io, XKCD, Cubari JSON hoặc Web HTML...">
                 <span id="urlSourceBadge" class="badge hidden"></span>
                 <button class="btn btn-indigo" onclick="handleLoadComicUrl()">Tải truyện</button>
                 <button class="btn" onclick="document.getElementById('comicCbzInput').click()">🗜️ Mở CBZ/ZIP</button>
@@ -2793,7 +2895,7 @@ async function loadDiscoverComics(reset = false) {
     const src = comicDiscovery.sourceFilter;
     const tasks = [];
 
-    // 1. OTruyen fetch
+    // 1. OTruyen API (chuẩn hóa APP_DOMAIN_CDN_IMAGE)
     if (src === 'all' || src === 'otruyen') {
         tasks.push((async () => {
             try {
@@ -2804,12 +2906,14 @@ async function loadDiscoverComics(reset = false) {
                     const listSlug = comicDiscovery.category === 'pho-bien' ? 'truyen-moi' : comicDiscovery.category;
                     url = `https://otruyenapi.com/v1/api/danh-sach/${listSlug}?page=${page}`;
                 }
-                const j = await (await fetch(url)).json();
+                const { data: j } = await apiFetchJson(url);
+                const cdn = j?.data?.APP_DOMAIN_CDN_IMAGE || 'https://img.otruyenapi.com';
                 return (j?.data?.items || []).map(it => ({
                     source: 'otruyen',
                     slug: it.slug,
                     title: it.name,
-                    cover: it.thumb_url ? `https://img.otruyenapi.com/uploads/comics/${it.thumb_url}` : '',
+                    cover: buildOTruyenCoverUrl(it.thumb_url, cdn),
+                    coverFallback: '',
                     latest: it.chaptersLatest?.[0]?.chapter_name ? `Chap ${it.chaptersLatest[0].chapter_name}` : (it.status || 'OTruyen'),
                     tag: (it.category || []).slice(0, 1).map(c => c.name).join('')
                 }));
@@ -2817,11 +2921,11 @@ async function loadDiscoverComics(reset = false) {
         })());
     }
 
-    // 2. MangaDex fetch (skip if specific OTruyen genre slug is chosen)
+    // 2. MangaDex API (chuẩn hóa limit=24, hasAvailableChapters=true, cover fallback)
     if ((src === 'all' || src === 'mangadex') && !comicDiscovery.genre) {
         tasks.push((async () => {
             try {
-                const limit = 16;
+                const limit = 24;
                 const offset = (page - 1) * limit;
                 const order = comicDiscovery.category === 'pho-bien'
                     ? 'order[followedCount]=desc'
@@ -2829,16 +2933,18 @@ async function loadDiscoverComics(reset = false) {
                 const statusParam = comicDiscovery.category === 'hoan-thanh'
                     ? '&status[]=completed'
                     : comicDiscovery.category === 'dang-phat-hanh' ? '&status[]=ongoing' : '';
-                const url = `https://api.mangadex.org/manga?limit=${limit}&offset=${offset}&${order}${statusParam}&availableTranslatedLanguage[]=vi&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive`;
-                const j = await (await fetch(url)).json();
+                const url = `https://api.mangadex.org/manga?limit=${limit}&offset=${offset}&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive&hasAvailableChapters=true&${order}${statusParam}`;
+                const { data: j } = await apiFetchJson(url);
                 return (j?.data || []).map(it => {
                     const a = it.attributes || {};
                     const fn = (it.relationships || []).find(r => r.type === 'cover_art')?.attributes?.fileName;
+                    const { cover, coverFallback } = buildMangaDexCover(it.id, fn);
                     return {
                         source: 'mangadex',
                         mdId: it.id,
                         title: a.title?.vi || a.title?.en || Object.values(a.title || {})[0] || 'MangaDex',
-                        cover: fn ? `https://uploads.mangadex.org/covers/${it.id}/${fn}.256.jpg` : '',
+                        cover,
+                        coverFallback,
                         latest: a.lastChapter ? `Chap ${a.lastChapter}` : (a.status || 'MangaDex'),
                         tag: a.originalLanguage ? a.originalLanguage.toUpperCase() : ''
                     };
@@ -2847,8 +2953,81 @@ async function loadDiscoverComics(reset = false) {
         })());
     }
 
+    // 3. Internet Archive Comics
+    if ((src === 'all' || src === 'archive') && !comicDiscovery.genre) {
+        tasks.push((async () => {
+            try {
+                const url = `https://archive.org/advancedsearch.php?q=collection:(comics%20OR%20comics_inbox)%20AND%20mediatype:texts&fl[]=identifier,title,creator,date,downloads&sort[]=downloads%20desc&rows=16&page=${page}&output=json`;
+                const { data: j } = await apiFetchJson(url);
+                return (j?.response?.docs || []).map(doc => ({
+                    source: 'archive',
+                    identifier: doc.identifier,
+                    title: doc.title || doc.identifier,
+                    cover: `https://archive.org/services/img/${encodeURIComponent(doc.identifier)}`,
+                    coverFallback: '',
+                    latest: doc.date ? String(doc.date).slice(0, 4) : 'Public Domain',
+                    tag: 'Comic'
+                }));
+            } catch (_) { return []; }
+        })());
+    }
+
+    // 4. Comick.io
+    if ((src === 'all' || src === 'comick') && !comicDiscovery.genre && page === 1) {
+        tasks.push((async () => {
+            try {
+                const { data } = await apiFetchJson('https://api.comick.fun/top?type=trending&comic_types=manga,manhwa,manhua');
+                const arr = data?.rank || data?.trending?.['7'] || (Array.isArray(data) ? data : []);
+                return arr.slice(0, 16).map(it => {
+                    const b2 = it.md_covers?.[0]?.b2key;
+                    return {
+                        source: 'comick',
+                        slug: it.slug,
+                        title: it.title || it.slug,
+                        cover: b2 ? `https://meo.comick.pictures/${b2}` : '',
+                        coverFallback: '',
+                        latest: it.last_chapter ? `Chap ${it.last_chapter}` : 'Comick',
+                        tag: 'Trending'
+                    };
+                });
+            } catch (_) { return []; }
+        })());
+    }
+
+    // 5. XKCD Webcomic
+    if ((src === 'all' || src === 'xkcd') && !comicDiscovery.genre) {
+        tasks.push((async () => {
+            try {
+                let latestNum = comicDiscovery.xkcdLatestNum;
+                if (!latestNum) {
+                    const { data: lj } = await apiFetchJson('https://xkcd.vercel.app/?comic=latest');
+                    latestNum = lj?.num || 3000;
+                    comicDiscovery.xkcdLatestNum = latestNum;
+                }
+                const count = src === 'xkcd' ? 12 : 6;
+                const startNum = latestNum - (page - 1) * count;
+                const nums = [];
+                for (let n = startNum; n > Math.max(0, startNum - count); n--) nums.push(n);
+                const list = await Promise.all(nums.map(async n => {
+                    try {
+                        const { data: j } = await apiFetchJson(`https://xkcd.vercel.app/?comic=${n}`);
+                        return {
+                            source: 'xkcd',
+                            xkcdNum: j.num,
+                            title: `#${j.num}: ${j.safe_title || j.title}`,
+                            cover: j.img,
+                            coverFallback: '',
+                            latest: `${j.day}/${j.month}/${j.year}`,
+                            tag: 'XKCD'
+                        };
+                    } catch (_) { return null; }
+                }));
+                return list.filter(Boolean);
+            } catch (_) { return []; }
+        })());
+    }
+
     const results = await Promise.all(tasks);
-    // Interleave results when both sources are active
     const merged = [];
     const maxLen = Math.max(0, ...results.map(r => r.length));
     for (let i = 0; i < maxLen; i++) {
@@ -2866,65 +3045,104 @@ async function handleMultiSourceSearch() {
     const kw = (input ? input.value : comicDiscovery.multiQuery || '').trim();
     if (!kw) return showToast('Vui lòng nhập tên truyện cần tìm', 'warning');
     comicDiscovery.multiQuery = kw;
-    renderComicLoading(`Đang tìm "${kw}" song song trên OTruyen & MangaDex...`);
+    renderComicLoading(`Đang tìm "${kw}" song song trên 5 nguồn truyện...`);
 
-    const [otList, mdList] = await Promise.all([
+    const [otList, mdList, arList, cmList, xkList] = await Promise.all([
         (async () => {
             try {
-                const j = await (await fetch(`https://otruyenapi.com/v1/api/tim-kiem?keyword=${encodeURIComponent(kw)}`)).json();
+                const { data: j } = await apiFetchJson(`https://otruyenapi.com/v1/api/tim-kiem?keyword=${encodeURIComponent(kw)}`);
+                const cdn = j?.data?.APP_DOMAIN_CDN_IMAGE || 'https://img.otruyenapi.com';
                 return (j?.data?.items || []).map(it => ({
-                    source: 'otruyen',
-                    slug: it.slug,
-                    title: it.name,
-                    cover: it.thumb_url ? `https://img.otruyenapi.com/uploads/comics/${it.thumb_url}` : '',
-                    latest: it.chaptersLatest?.[0]?.chapter_name ? `Chap ${it.chaptersLatest[0].chapter_name}` : 'OTruyen',
-                    tag: ''
+                    source: 'otruyen', slug: it.slug, title: it.name,
+                    cover: buildOTruyenCoverUrl(it.thumb_url, cdn), coverFallback: '',
+                    latest: it.chaptersLatest?.[0]?.chapter_name ? `Chap ${it.chaptersLatest[0].chapter_name}` : 'OTruyen', tag: ''
                 }));
             } catch (_) { return []; }
         })(),
         (async () => {
             try {
-                const j = await (await fetch(`https://api.mangadex.org/manga?title=${encodeURIComponent(kw)}&includes[]=cover_art&limit=18&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica`)).json();
+                const { data: j } = await apiFetchJson(`https://api.mangadex.org/manga?title=${encodeURIComponent(kw)}&limit=24&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive&order[relevance]=desc`);
                 return (j?.data || []).map(it => {
-                    const a = it.attributes || {};
-                    const fn = (it.relationships || []).find(r => r.type === 'cover_art')?.attributes?.fileName;
+                    const a = it.attributes || {}, fn = (it.relationships || []).find(r => r.type === 'cover_art')?.attributes?.fileName;
+                    const { cover, coverFallback } = buildMangaDexCover(it.id, fn);
                     return {
-                        source: 'mangadex',
-                        mdId: it.id,
+                        source: 'mangadex', mdId: it.id,
                         title: a.title?.vi || a.title?.en || Object.values(a.title || {})[0] || 'MangaDex',
-                        cover: fn ? `https://uploads.mangadex.org/covers/${it.id}/${fn}.256.jpg` : '',
-                        latest: a.lastChapter ? `Chap ${a.lastChapter}` : (a.status || 'MangaDex'),
-                        tag: ''
+                        cover, coverFallback,
+                        latest: a.lastChapter ? `Chap ${a.lastChapter}` : (a.status || 'MangaDex'), tag: ''
                     };
                 });
+            } catch (_) { return []; }
+        })(),
+        (async () => {
+            try {
+                const q = encodeURIComponent(`(${kw}) AND collection:(comics OR comics_inbox) AND mediatype:texts`);
+                const { data: j } = await apiFetchJson(`https://archive.org/advancedsearch.php?q=${q}&fl[]=identifier,title,date&rows=12&output=json`);
+                return (j?.response?.docs || []).map(doc => ({
+                    source: 'archive', identifier: doc.identifier, title: doc.title || doc.identifier,
+                    cover: `https://archive.org/services/img/${encodeURIComponent(doc.identifier)}`, coverFallback: '',
+                    latest: doc.date ? String(doc.date).slice(0, 4) : 'Archive', tag: 'Comic'
+                }));
+            } catch (_) { return []; }
+        })(),
+        (async () => {
+            try {
+                const { data } = await apiFetchJson(`https://api.comick.fun/v1.0/search?q=${encodeURIComponent(kw)}&limit=14`);
+                return (Array.isArray(data) ? data : []).map(it => {
+                    const b2 = it.md_covers?.[0]?.b2key;
+                    return {
+                        source: 'comick', slug: it.slug, title: it.title || it.slug,
+                        cover: b2 ? `https://meo.comick.pictures/${b2}` : '', coverFallback: '',
+                        latest: it.last_chapter ? `Chap ${it.last_chapter}` : 'Comick', tag: ''
+                    };
+                });
+            } catch (_) { return []; }
+        })(),
+        (async () => {
+            if (!/^\d+$/.test(kw)) return [];
+            try {
+                const { data: j } = await apiFetchJson(`https://xkcd.vercel.app/?comic=${kw}`);
+                if (!j?.num) return [];
+                return [{ source: 'xkcd', xkcdNum: j.num, title: `#${j.num}: ${j.safe_title || j.title}`, cover: j.img, coverFallback: '', latest: `${j.day}/${j.month}/${j.year}`, tag: 'XKCD' }];
             } catch (_) { return []; }
         })()
     ]);
 
-    comicDiscovery.multiCounts = { otruyen: otList.length, mangadex: mdList.length };
-    const merged = [];
-    const maxLen = Math.max(otList.length, mdList.length);
-    for (let i = 0; i < maxLen; i++) {
-        if (otList[i]) merged.push(otList[i]);
-        if (mdList[i]) merged.push(mdList[i]);
-    }
+    comicDiscovery.multiCounts = { otruyen: otList.length, mangadex: mdList.length, archive: arList.length, comick: cmList.length, xkcd: xkList.length };
+    const lists = [otList, mdList, arList, cmList, xkList];
+    const merged = [], maxLen = Math.max(0, ...lists.map(l => l.length));
+    for (let i = 0; i < maxLen; i++) lists.forEach(l => { if (l[i]) merged.push(l[i]); });
     comicDiscovery.multiResults = merged;
     renderComicSubTabView();
 }
 
+function handleCoverFallback(imgEl) {
+    const fb = imgEl.dataset.fallback;
+    if (fb && !imgEl.dataset.fbTried) {
+        imgEl.dataset.fbTried = '1';
+        imgEl.src = fb;
+    } else {
+        imgEl.onerror = null;
+        imgEl.src = 'https://placehold.co/240x320/334155/cbd5e1?text=Comic';
+    }
+}
+
 function buildComicCardHtml(r) {
-    const onClick = r.source === 'otruyen'
-        ? `loadOTruyenComic('${escapeHTML(r.slug)}')`
-        : r.source === 'mangadex'
-            ? `loadMangaDexComic('${escapeHTML(r.mdId)}')`
-            : `openComicFromLibrary('${escapeHTML(r.id).replace(/'/g, "\\'")}')`;
-    const badgeCls = r.source === 'otruyen' ? 'src-otruyen' : 'src-mangadex';
+    let onClick = `openComicFromLibrary('${escapeHTML(r.id || '').replace(/'/g, "\\'")}')`;
+    if (r.source === 'otruyen') onClick = `loadOTruyenComic('${escapeHTML(r.slug)}')`;
+    else if (r.source === 'mangadex') onClick = `loadMangaDexComic('${escapeHTML(r.mdId)}')`;
+    else if (r.source === 'archive') onClick = `loadArchiveComic('${escapeHTML(r.identifier)}')`;
+    else if (r.source === 'comick') onClick = `loadComickComic('${escapeHTML(r.slug)}')`;
+    else if (r.source === 'xkcd') onClick = `loadXkcdComic(${r.xkcdNum})`;
+    else if (r.source === 'cubari') onClick = `loadCubariJsonComic('${escapeHTML(r.url || '').replace(/'/g, "\\'")}')`;
+    const badgeCls = `src-${r.source}`;
     return `
         <div class="comic-card" onclick="${onClick}">
             <div class="comic-card-cover-wrap">
                 <img src="${escapeHTML(r.cover || 'https://placehold.co/240x320/334155/cbd5e1?text=Comic')}"
+                    data-fallback="${escapeHTML(r.coverFallback || '')}"
                     referrerpolicy="no-referrer" loading="lazy" decoding="async"
-                    onerror="this.src='https://placehold.co/240x320/334155/cbd5e1?text=Comic'">
+                    onerror="handleCoverFallback(this)">
                 <span class="comic-card-src-tag ${badgeCls}">${escapeHTML(r.source)}</span>
             </div>
             <div class="comic-card-body">
@@ -2962,9 +3180,12 @@ function renderComicSubTabView() {
         stage.innerHTML = `
             <div style="max-width:1060px;margin:0 auto 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12.5px;">
                 <strong>Kết quả cho "${escapeHTML(comicDiscovery.multiQuery)}" (${filtered.length})</strong>
-                <div style="display:flex;gap:8px;">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <span class="badge" style="background:var(--success-soft);color:var(--success);">OTruyen: ${comicDiscovery.multiCounts.otruyen}</span>
                     <span class="badge" style="background:var(--warning-soft);color:var(--warning);">MangaDex: ${comicDiscovery.multiCounts.mangadex}</span>
+                    <span class="badge">Archive: ${comicDiscovery.multiCounts.archive}</span>
+                    <span class="badge" style="background:var(--indigo-soft);color:var(--indigo);">Comick: ${comicDiscovery.multiCounts.comick}</span>
+                    ${comicDiscovery.multiCounts.xkcd ? `<span class="badge">XKCD: ${comicDiscovery.multiCounts.xkcd}</span>` : ''}
                 </div>
             </div>
             ${filtered.length ? `<div class="comic-grid">${filtered.map(buildComicCardHtml).join('')}</div>` : `<div class="empty-hint">Không tìm thấy truyện phù hợp.</div>`}`;
@@ -2978,6 +3199,9 @@ function renderComicSubTabView() {
             source: c.source,
             slug: c.slug,
             mdId: c.id.replace('md_', ''),
+            identifier: c.identifier || c.id.replace('ar_', ''),
+            xkcdNum: c.xkcdNum,
+            url: c.url,
             title: c.title,
             cover: c.cover,
             latest: comicProgressMap[c.id]?.chapterTitle ? `Đang đọc: ${comicProgressMap[c.id].chapterTitle}` : 'Đã lưu'
@@ -3001,6 +3225,10 @@ function updateUrlBadge() {
     let txt = '';
     if (/mangadex\.org\/title\/([0-9a-f-]{36})/i.test(u)) txt = '✓ MangaDex API';
     else if (/otruyen|\/truyen-tranh\/([^/?#]+)/i.test(u)) txt = '✓ OTruyen API';
+    else if (/archive\.org\/details\/([^/?#]+)/i.test(u)) txt = '✓ Archive.org';
+    else if (/comick\.(io|cc|fun)\/comic\/([^/?#]+)/i.test(u)) txt = '✓ Comick.io';
+    else if (/xkcd\.com\/(\d*)/i.test(u)) txt = '✓ XKCD';
+    else if (/\.json(\?.*)?$/i.test(u)) txt = '✓ Cubari JSON';
     else if (/^https?:\/\//i.test(u)) txt = '✓ Web HTML (Proxy)';
     b.classList.toggle('hidden', !txt); if (txt) b.textContent = txt;
 }
@@ -3032,42 +3260,252 @@ async function openComicFromLibrary(id) {
     if (window.innerWidth <= 768) document.getElementById('comicsSidebar').classList.add('mobile-closed');
     if (it.source === 'mangadex') await loadMangaDexComic(it.id.replace('md_', ''));
     else if (it.source === 'otruyen') await loadOTruyenComic(it.slug || it.id.replace('ot_', ''));
+    else if (it.source === 'archive') await loadArchiveComic(it.identifier || it.id.replace('ar_', ''));
+    else if (it.source === 'comick') await loadComickComic(it.slug || it.id.replace('cm_', ''));
+    else if (it.source === 'xkcd') await loadXkcdComic(it.xkcdNum || parseInt(it.id.replace('xkcd_', ''), 10));
+    else if (it.source === 'cubari') await loadCubariJsonComic(it.url);
     else await loadGenericHtmlComic(it.url);
 }
 async function handleLoadComicUrl() {
     const u = (document.getElementById('comicUrlInput')?.value || '').trim(); if (!u) return showToast('Vui lòng dán đường dẫn truyện', 'warning');
     const md = u.match(/mangadex\.org\/title\/([0-9a-f-]{36})/i); if (md) return loadMangaDexComic(md[1]);
     const ot = u.match(/truyen-tranh\/([^/?#]+)/i); if (ot) return loadOTruyenComic(ot[1]);
+    const ar = u.match(/archive\.org\/details\/([^/?#]+)/i); if (ar) return loadArchiveComic(ar[1]);
+    const cm = u.match(/comick\.(?:io|cc|fun)\/comic\/([^/?#]+)/i); if (cm) return loadComickComic(cm[1]);
+    const xk = u.match(/xkcd\.com\/(\d+)/i); if (xk) return loadXkcdComic(parseInt(xk[1], 10));
+    if (/xkcd\.com\/?$/i.test(u)) return loadXkcdComic('latest');
+    if (/\.json(\?.*)?$/i.test(u)) return loadCubariJsonComic(u);
     if (/^https?:\/\//i.test(u)) return loadGenericHtmlComic(u);
     showToast('URL không hợp lệ', 'error');
 }
 async function loadMangaDexComic(uuid) {
     renderComicLoading('Đang tải từ MangaDex...');
     try {
-        const j = await (await fetch(`https://api.mangadex.org/manga/${uuid}?includes[]=cover_art&includes[]=author`)).json(), d = j.data, a = d.attributes || {};
+        const { data: j } = await apiFetchJson(`https://api.mangadex.org/manga/${uuid}?includes[]=cover_art&includes[]=author`);
+        const d = j.data, a = d.attributes || {};
         const fn = (d.relationships || []).find(r => r.type === 'cover_art')?.attributes?.fileName;
-        activeComic = { id: 'md_' + uuid, mdId: uuid, source: 'mangadex', title: a.title?.vi || a.title?.en || Object.values(a.title || {})[0] || 'MangaDex', author: (d.relationships || []).find(r => r.type === 'author')?.attributes?.name || 'Đang cập nhật', description: a.description?.vi || a.description?.en || '', cover: fn ? `https://uploads.mangadex.org/covers/${uuid}/${fn}.512.jpg` : '', url: `https://mangadex.org/title/${uuid}`, chapters: await fetchMangaDexChapters(uuid, mdLangFilter) };
+        const { cover, coverFallback } = buildMangaDexCover(uuid, fn);
+        activeComic = {
+            id: 'md_' + uuid,
+            mdId: uuid,
+            source: 'mangadex',
+            title: a.title?.vi || a.title?.en || Object.values(a.title || {})[0] || 'MangaDex',
+            author: (d.relationships || []).find(r => r.type === 'author')?.attributes?.name || 'Đang cập nhật',
+            description: a.description?.vi || a.description?.en || Object.values(a.description || {})[0] || '',
+            cover,
+            coverFallback,
+            url: `https://mangadex.org/title/${uuid}`,
+            chapters: await fetchMangaDexChapters(uuid, mdLangFilter)
+        };
         renderComicLibrarySidebar(); renderComicDetail();
     } catch (e) { showToast('Lỗi MangaDex: ' + e.message, 'error'); renderComicHomeView(); }
 }
+
 async function fetchMangaDexChapters(uuid, lang) {
-    let url = `https://api.mangadex.org/manga/${uuid}/feed?limit=500&order[chapter]=desc&includes[]=scanlation_group`;
+    let url = `https://api.mangadex.org/manga/${uuid}/feed?limit=100&offset=0&order[chapter]=desc&includes[]=scanlation_group&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica`;
     if (lang && lang !== 'all') url += `&translatedLanguage[]=${encodeURIComponent(lang)}`;
-    const j = await (await fetch(url)).json();
-    return (j.data || []).map(ch => { const a = ch.attributes || {}, g = (ch.relationships || []).find(r => r.type === 'scanlation_group')?.attributes?.name || ''; return { id: ch.id, title: (a.chapter ? `Chap ${a.chapter}` : 'Oneshot') + (a.title ? `: ${a.title}` : ''), meta: `[${(a.translatedLanguage || '').toUpperCase()}]${g ? ' · ' + g : ''}`, source: 'mangadex' }; });
+    const { data: j } = await apiFetchJson(url);
+    return (j.data || []).map(ch => {
+        const a = ch.attributes || {};
+        const g = (ch.relationships || []).find(r => r.type === 'scanlation_group')?.attributes?.name || '';
+        const isExt = Boolean(a.externalUrl && (!a.pages || a.pages === 0));
+        return {
+            id: ch.id,
+            title: (a.chapter ? `Chap ${a.chapter}` : 'Oneshot') + (a.title ? `: ${a.title}` : ''),
+            meta: `[${(a.translatedLanguage || '').toUpperCase()}]${g ? ' · ' + g : ''}${isExt ? ' · 🔗 Ngoài' : ''}`,
+            externalUrl: a.externalUrl || null,
+            pages: a.pages ?? 0,
+            source: 'mangadex'
+        };
+    });
 }
-async function changeMangaDexLang(l) { mdLangFilter = l; if (activeComic?.source === 'mangadex') { activeComic.chapters = await fetchMangaDexChapters(activeComic.mdId, l); renderComicDetail(); } }
+
+async function changeMangaDexLang(l) {
+    mdLangFilter = l;
+    if (activeComic?.source === 'mangadex') {
+        activeComic.chapters = await fetchMangaDexChapters(activeComic.mdId, l);
+        renderComicDetail();
+    }
+}
+
 async function loadOTruyenComic(slug) {
     renderComicLoading('Đang tải từ OTruyen...');
     try {
-        const it = (await (await fetch(`https://otruyenapi.com/v1/api/truyen-tranh/${encodeURIComponent(slug)}`)).json())?.data?.item;
-        if (!it) throw new Error('Không tìm thấy truyện');
-        activeComic = { id: 'ot_' + slug, slug, source: 'otruyen', title: it.name || slug, author: (it.author || []).join(', ') || 'Đang cập nhật', description: (it.content || '').replace(/<[^>]+>/g, ''), cover: it.thumb_url ? `https://img.otruyenapi.com/uploads/comics/${it.thumb_url}` : '', url: `https://otruyenapi.com/v1/api/truyen-tranh/${slug}`, chapters: [...(it.chapters?.[0]?.server_data || [])].reverse().map((c, i) => ({ id: c.chapter_api_data || String(i), title: `Chap ${c.chapter_name}${c.chapter_title ? ': ' + c.chapter_title : ''}`, meta: 'OTruyen', apiUrl: c.chapter_api_data, source: 'otruyen' })) };
+        const { data: res } = await apiFetchJson(`https://otruyenapi.com/v1/api/truyen-tranh/${encodeURIComponent(slug)}`);
+        const it = res?.data?.item;
+        if (!it) throw new Error('Không tìm thấy truyện trên OTruyen');
+        const cdn = res?.data?.APP_DOMAIN_CDN_IMAGE || 'https://img.otruyenapi.com';
+        activeComic = {
+            id: 'ot_' + slug,
+            slug,
+            source: 'otruyen',
+            title: it.name || slug,
+            author: (it.author || []).join(', ') || 'Đang cập nhật',
+            description: (it.content || '').replace(/<[^>]+>/g, ''),
+            cover: buildOTruyenCoverUrl(it.thumb_url, cdn),
+            coverFallback: '',
+            url: `https://otruyenapi.com/v1/api/truyen-tranh/${slug}`,
+            chapters: [...(it.chapters?.[0]?.server_data || [])].reverse().map((c, i) => ({
+                id: c.chapter_api_data || String(i),
+                title: `Chap ${c.chapter_name}${c.chapter_title ? ': ' + c.chapter_title : ''}`,
+                meta: 'OTruyen',
+                apiUrl: c.chapter_api_data,
+                source: 'otruyen'
+            }))
+        };
         renderComicLibrarySidebar(); renderComicDetail();
     } catch (e) { showToast('Lỗi OTruyen: ' + e.message, 'error'); renderComicHomeView(); }
 }
+
+async function loadArchiveComic(identifier) {
+    renderComicLoading('Đang tải thông tin từ Internet Archive...');
+    try {
+        const j = await (await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`)).json();
+        const meta = j.metadata || {}, files = j.files || [];
+        const imgFiles = files.filter(f => /\.(jpe?g|png|webp)$/i.test(f.name) && !/_thumb\.|_itemimage\./i.test(f.name))
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        const cbzFile = files.find(f => /\.(cbz|zip)$/i.test(f.name));
+        const pageCount = parseInt(meta.imagecount || '0', 10);
+
+        let chapterObj = { id: identifier, title: meta.title || identifier, meta: 'Internet Archive (LTR)', source: 'archive', identifier };
+        if (pageCount > 0) {
+            chapterObj.directImages = Array.from({ length: pageCount }, (_, i) => `https://archive.org/download/${encodeURIComponent(identifier)}/page/n${i}.jpg`);
+            chapterObj.meta = `${pageCount} trang · Archive.org`;
+        } else if (imgFiles.length) {
+            chapterObj.directImages = imgFiles.map(f => `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeURIComponent(f.name)}`);
+            chapterObj.meta = `${imgFiles.length} trang · Archive.org`;
+        } else if (cbzFile) {
+            chapterObj.cbzUrl = `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeURIComponent(cbzFile.name)}`;
+            chapterObj.meta = `CBZ · Archive.org`;
+        } else {
+            throw new Error('Mục này không có ảnh trang hoặc tệp CBZ đọc trực tiếp');
+        }
+
+        const desc = Array.isArray(meta.description) ? meta.description.join(' ') : (meta.description || 'Public Domain Comic trên Internet Archive.');
+        activeComic = {
+            id: 'ar_' + identifier, identifier, source: 'archive',
+            title: meta.title || identifier,
+            author: Array.isArray(meta.creator) ? meta.creator.join(', ') : (meta.creator || 'Internet Archive'),
+            description: String(desc).replace(/<[^>]+>/g, ''),
+            cover: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
+            url: `https://archive.org/details/${identifier}`,
+            chapters: [chapterObj]
+        };
+        renderComicLibrarySidebar(); renderComicDetail();
+    } catch (e) { showToast('Lỗi Archive.org: ' + e.message, 'error'); renderComicHomeView(); }
+}
+
+async function loadComickComic(slug) {
+    renderComicLoading('Đang tải thông tin & chương từ Comick.io...');
+    try {
+        const { data: detail } = await apiFetchJson(`https://api.comick.fun/comic/${encodeURIComponent(slug)}`);
+        const c = detail?.comic || detail;
+        if (!c?.hid) throw new Error('Không tìm thấy truyện trên Comick.io');
+        const { data: chRes } = await apiFetchJson(`https://api.comick.fun/comic/${c.hid}/chapters?lang=vi,en&limit=300`);
+        const chapters = (chRes?.chapters || []).map(ch => ({
+            id: ch.hid,
+            title: (ch.chap ? `Chap ${ch.chap}` : 'Oneshot') + (ch.title ? `: ${ch.title}` : ''),
+            meta: `[${(ch.lang || '').toUpperCase()}]${ch.group_name?.length ? ' · ' + ch.group_name.join(', ') : ''}`,
+            source: 'comick'
+        }));
+        const b2 = c.md_covers?.[0]?.b2key;
+        activeComic = {
+            id: 'cm_' + slug, slug, source: 'comick',
+            title: c.title || slug,
+            author: (detail?.authors || []).map(a => a.name).join(', ') || 'Comick.io',
+            description: c.desc || '',
+            cover: b2 ? `https://meo.comick.pictures/${b2}` : '',
+            coverFallback: '',
+            url: `https://comick.io/comic/${slug}`,
+            chapters
+        };
+        renderComicLibrarySidebar(); renderComicDetail();
+    } catch (e) { showToast('Lỗi Comick.io (Hãy kiểm tra CORS Proxy): ' + e.message, 'error'); renderComicHomeView(); }
+}
+
 async function loadGenericHtmlComic(targetUrl) {
-    if (!proxyConfig.url) { openProxyModal(); return showToast('Vui lòng cấu hình CORS Proxy trước', 'warning'); }
+    renderComicLoading('Đang phân tích trang web qua CORS Proxy...');
+    try {
+        const doc = new DOMParser().parseFromString(await (await fetch(buildProxyUrl(targetUrl))).text(), 'text/html');
+        const title = doc.querySelector('meta[property="og:title"]')?.content?.trim() || doc.querySelector('h1')?.textContent?.trim() || doc.title || targetUrl;
+        const rawCover = doc.querySelector('meta[property="og:image"]')?.content?.trim() || '', seen = new Set(), chapters = [];
+        doc.querySelectorAll('a[href]').forEach(a => {
+            const h = a.getAttribute('href'), t = (a.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!h || h.startsWith('#') || !/(chap|chapter|chuong|chương|tap|tập|ep)/i.test(h + ' ' + t)) return;
+            try { const abs = new URL(h, targetUrl).href; if (!seen.has(abs)) { seen.add(abs); chapters.push({ id: abs, title: t || abs.split('/').pop(), meta: 'Web HTML', pageUrl: abs, source: 'generic' }); } } catch (_) {}
+        });
+        if (!chapters.length) chapters.push({ id: targetUrl, title: 'Đọc trang hiện tại', meta: 'Web HTML', pageUrl: targetUrl, source: 'generic' });
+        activeComic = { id: 'web_' + btoa(unescape(encodeURIComponent(targetUrl))).slice(0, 28), source: 'generic', title, author: new URL(targetUrl).hostname, description: doc.querySelector('meta[property="og:description"],meta[name="description"]')?.content?.trim() || '', cover: rawCover ? new URL(rawCover, targetUrl).href : '', coverFallback: '', url: targetUrl, chapters };
+        renderComicLibrarySidebar(); renderComicDetail();
+    } catch (e) { showToast('Lỗi tải qua Proxy: ' + e.message, 'error'); renderComicHomeView(); }
+}
+
+async function loadXkcdComic(num) {
+    renderComicLoading(`Đang tải XKCD #${num}...`);
+    try {
+        const j = await (await fetch(`https://xkcd.vercel.app/?comic=${num}`)).json();
+        if (!j?.num) throw new Error('Không tìm thấy tập XKCD');
+        const cur = j.num, maxNum = Math.max(cur, comicDiscovery.xkcdLatestNum || cur);
+        comicDiscovery.xkcdLatestNum = maxNum;
+        const chapters = [];
+        for (let n = Math.min(maxNum, cur + 5); n >= Math.max(1, cur - 10); n--) {
+            chapters.push({
+                id: 'xkcd_' + n,
+                xkcdNum: n,
+                title: n === cur ? `#${n}: ${j.safe_title || j.title}` : `XKCD #${n}`,
+                meta: n === cur ? `${j.day}/${j.month}/${j.year}` : 'XKCD Webcomic',
+                preloaded: n === cur ? j : null,
+                source: 'xkcd'
+            });
+        }
+        activeComic = {
+            id: 'xkcd_' + cur, xkcdNum: cur, source: 'xkcd',
+            title: `XKCD #${cur}: ${j.safe_title || j.title}`,
+            author: 'Randall Munroe (xkcd.com)',
+            description: j.alt || '',
+            cover: j.img,
+            url: `https://xkcd.com/${cur}/`,
+            chapters
+        };
+        renderComicLibrarySidebar(); renderComicDetail();
+        const targetIdx = chapters.findIndex(c => c.xkcdNum === cur);
+        if (targetIdx >= 0) openComicChapterByIndex(targetIdx);
+    } catch (e) { showToast('Lỗi XKCD: ' + e.message, 'error'); renderComicHomeView(); }
+}
+
+async function loadCubariJsonComic(jsonUrl) {
+    renderComicLoading('Đang tải nguồn Cubari JSON...');
+    try {
+        let data;
+        try { data = await (await fetch(jsonUrl)).json(); }
+        catch (_) {
+            if (!proxyConfig.url) throw new Error('CORS chặn file JSON. Hãy cấu hình CORS Proxy.');
+            data = await (await fetch(buildProxyUrl(jsonUrl))).json();
+        }
+        if (!data?.chapters) throw new Error('Định dạng JSON không đúng chuẩn Cubari (thiếu trường chapters)');
+        const chapters = Object.entries(data.chapters).map(([chKey, chVal]) => {
+            const firstGroupImgs = chVal.groups ? Object.values(chVal.groups)[0] : [];
+            return {
+                id: chKey,
+                title: `Chap ${chKey}${chVal.title ? ': ' + chVal.title : ''}`,
+                meta: chVal.groups ? Object.keys(chVal.groups)[0] : 'Cubari JSON',
+                directImages: Array.isArray(firstGroupImgs) ? firstGroupImgs : [],
+                source: 'cubari'
+            };
+        }).reverse();
+        activeComic = {
+            id: 'cubari_' + btoa(unescape(encodeURIComponent(jsonUrl))).slice(0, 24),
+            source: 'cubari',
+            title: data.title || 'Cubari Comic',
+            author: data.author || data.artist || 'Cubari JSON',
+            description: data.description || '',
+            cover: data.cover || '',
+            url: jsonUrl,
+            chapters
+        };
+        renderComicLibrarySidebar(); renderComicDetail();
+    } catch (e) { showToast('Lỗi Cubari JSON: ' + e.message, 'error'); renderComicHomeView(); }
+}
     renderComicLoading('Đang phân tích trang web qua CORS Proxy...');
     try {
         const doc = new DOMParser().parseFromString(await (await fetch(buildProxyUrl(targetUrl))).text(), 'text/html');
@@ -3149,10 +3587,30 @@ async function openComicChapterByIndex(idx) {
         if (ch.source === 'local') {
             images = (ch.localImages || []).map(u => ({ url: u, fallbacks: [] }));
         } else if (ch.source === 'mangadex') {
-            const j = await (await fetch(`https://api.mangadex.org/at-home/server/${ch.id}`)).json();
-            const base = j.baseUrl, hash = j.chapter?.hash;
+            // Handle external chapters (e.g., MangaPlus) gracefully instead of 404
+            if (ch.externalUrl && (!ch.pages || ch.pages === 0)) {
+                document.getElementById('comicReaderViewport').innerHTML = `
+                    <div class="center-scroll" style="flex-direction:column;gap:14px;text-align:center;max-width:440px;margin:0 auto;">
+                        <div style="font-size:40px;">🔗</div>
+                        <div style="font-size:15px;font-weight:700;color:#f1f5f9;">Chương này được phát hành trên trang gốc</div>
+                        <div style="font-size:12.5px;color:#94a3b8;line-height:1.6;">
+                            MangaDex không lưu trữ ảnh cho chương này (thường do bản quyền chính thức như MangaPlus / Comikey). Bạn có thể mở liên kết gốc để đọc trực tiếp.
+                        </div>
+                        <a href="${escapeHTML(ch.externalUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-indigo" style="text-decoration:none;padding:9px 16px;">
+                            🌐 Mở liên kết gốc
+                        </a>
+                    </div>`;
+                return;
+            }
+            // Always fetch fresh at-home server (never cache baseUrl)
+            const { data: j } = await apiFetchJson(`https://api.mangadex.org/at-home/server/${ch.id}`);
+            const base = (j.baseUrl || '').replace(/\/+$/, '');
+            const hash = j.chapter?.hash;
             const dataFiles = j.chapter?.data || [];
             const saverFiles = j.chapter?.dataSaver || [];
+            if (!base || !hash || (!dataFiles.length && !saverFiles.length)) {
+                throw new Error('MangaDex không trả về danh sách ảnh cho chương này');
+            }
             const useSaver = comicReaderSettings.dataSaver && saverFiles.length;
             const primaryList = useSaver ? saverFiles : dataFiles;
             const altList = useSaver ? dataFiles : saverFiles;
@@ -3163,12 +3621,40 @@ async function openComicChapterByIndex(idx) {
                 fallbacks: altList[i] ? [`${base}/${aFolder}/${hash}/${altList[i]}`] : []
             }));
         } else if (ch.source === 'otruyen') {
-            const j = await (await fetch(ch.apiUrl)).json();
-            const domain = j?.data?.domain_cdn || '', path = j?.data?.item?.chapter_path || '';
-            images = (j?.data?.item?.chapter_image || []).map(f => ({
-                url: `${domain}/${path}/${f.image_file}`,
+            const { data: res } = await apiFetchJson(ch.apiUrl);
+            const domainCdn = (res?.data?.domain_cdn || 'https://sv1.otruyencdn.com').replace(/\/+$/, '');
+            const chapterPath = (res?.data?.item?.chapter_path || '').replace(/^\/+|\/+$/g, '');
+            const chapterImgs = res?.data?.item?.chapter_image || [];
+            images = chapterImgs.map(img => ({
+                url: `${domainCdn}/${chapterPath}/${String(img.image_file || '').replace(/^\/+/, '')}`,
                 fallbacks: []
-            }));
+            })).filter(x => x.url && !x.url.endsWith('/'));
+        } else if (ch.source === 'archive') {
+            comicReaderSettings.mode = 'ltr';
+            syncComicReaderSettingsUI();
+            if (ch.directImages?.length) {
+                images = ch.directImages.map(u => ({ url: u, fallbacks: [] }));
+            } else if (ch.cbzUrl) {
+                const blob = await (await fetch(ch.cbzUrl)).blob();
+                const zip = await JSZip.loadAsync(blob);
+                const imgEntries = Object.values(zip.files).filter(x => !x.dir && /\.(png|jpe?g|webp|gif|bmp)$/i.test(x.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+                for (const en of imgEntries) {
+                    const u = URL.createObjectURL(await en.async('blob'));
+                    comicLocalUrls.push(u);
+                    images.push({ url: u, fallbacks: [] });
+                }
+            }
+        } else if (ch.source === 'comick') {
+            const { data } = await apiFetchJson(`https://api.comick.fun/chapter/${encodeURIComponent(ch.id)}`);
+            const mdImgs = data?.chapter?.md_images || [];
+            images = mdImgs.map(im => ({ url: `https://meo.comick.pictures/${im.b2key}`, fallbacks: [] }));
+        } else if (ch.source === 'xkcd') {
+            const j = ch.preloaded || (await apiFetchJson(`https://xkcd.vercel.app/?comic=${ch.xkcdNum}`)).data;
+            ch.title = `#${j.num}: ${j.safe_title || j.title}`;
+            document.getElementById('comicReaderChapter').textContent = ch.title;
+            images = [{ url: j.img, fallbacks: [], altText: j.alt || '' }];
+        } else if (ch.source === 'cubari') {
+            images = (ch.directImages || []).map(u => ({ url: u, fallbacks: [] }));
         } else {
             const doc = new DOMParser().parseFromString(await (await fetch(buildProxyUrl(ch.pageUrl))).text(), 'text/html'), seen = new Set();
             doc.querySelectorAll('img').forEach(img => {
@@ -3271,7 +3757,7 @@ function renderComicReaderViewport() {
     updateComicLoadStatusBadge();
 
     if (comicReaderSettings.mode === 'webtoon') {
-        vp.innerHTML = `<div class="webtoon-strip" style="padding:56px 0 64px;" onclick="toggleComicHud()">${comicReaderState.images.map((_, i) => `<img data-wt-idx="${i}" alt="Trang ${i + 1}" referrerpolicy="no-referrer" decoding="async" style="${st}min-height:240px;background:#0f172a;">`).join('')}</div>`;
+        vp.innerHTML = `<div class="webtoon-strip" style="padding:56px 0 64px;" onclick="toggleComicHud()">${comicReaderState.images.map((item, i) => `<img data-wt-idx="${i}" alt="Trang ${i + 1}" referrerpolicy="no-referrer" decoding="async" style="${st}min-height:240px;background:#0f172a;">${item.altText ? `<div class="xkcd-alt-box">💬 ${escapeHTML(item.altText)}</div>` : ''}`).join('')}</div>`;
         document.getElementById('comicPageCounter').textContent = `${total} trang`;
         vp.scrollTop = 0;
 
@@ -3300,9 +3786,9 @@ function renderComicReaderViewport() {
         }
     } else {
         const i = Math.min(Math.max(0, comicReaderState.currentPage), total - 1); comicReaderState.currentPage = i;
-        vp.innerHTML = `<div id="cPagedStage" style="height:100%;width:100%;display:flex;align-items:center;justify-content:center;overflow:auto;position:relative;"><div onclick="handleComicTap('left')" style="position:fixed;left:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><div onclick="toggleComicHud()" style="position:fixed;left:25%;right:25%;top:56px;bottom:56px;z-index:20;cursor:pointer;"></div><div onclick="handleComicTap('right')" style="position:fixed;right:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><img id="cPagedImg" alt="Trang ${i + 1}" referrerpolicy="no-referrer" decoding="async" style="${st}"></div>`;
-        document.getElementById('comicPageCounter').textContent = `${i + 1} / ${total}`;
         const item = comicReaderState.images[i];
+        vp.innerHTML = `<div id="cPagedStage" style="height:100%;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:auto;position:relative;padding:60px 12px;"><div onclick="handleComicTap('left')" style="position:fixed;left:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><div onclick="toggleComicHud()" style="position:fixed;left:25%;right:25%;top:56px;bottom:56px;z-index:20;cursor:pointer;"></div><div onclick="handleComicTap('right')" style="position:fixed;right:0;top:56px;bottom:56px;width:25%;z-index:20;cursor:pointer;"></div><img id="cPagedImg" alt="Trang ${i + 1}" referrerpolicy="no-referrer" decoding="async" style="${st}">${item.altText ? `<div class="xkcd-alt-box">💬 ${escapeHTML(item.altText)}</div>` : ''}</div>`;
+        document.getElementById('comicPageCounter').textContent = `${i + 1} / ${total}`;
         loadImageDirect(document.getElementById('cPagedImg'), item.url, item.fallbacks, i);
         preloadDirectImages(i, 3);
 
